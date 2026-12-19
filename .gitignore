@@ -1,0 +1,17 @@
+/.venv/
+/build/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.DS_Store
+.env*
+*.mp4
+*.mov
+*.avi
+*.webm
+*.mkv
+*.flv
+*.m4v
+*.wmv
+*.zip
+*.har

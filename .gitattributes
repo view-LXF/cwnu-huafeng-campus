@@ -1,0 +1,10 @@
+* text=auto eol=lf
+/index.html -text -diff linguist-generated=true
+/vendor/** -text linguist-vendored=true
+/data/osm.xml -text
+/reference/** -text
+/textures/** binary
+*.gz binary
+*.tif binary
+*.png binary
+*.jpg binary
