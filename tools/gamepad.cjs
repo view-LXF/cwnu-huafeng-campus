@@ -1,10 +1,10 @@
 // Exercise the real input, physics and UI paths with standard-mapped samples.
 // Virtual devices are confined to this page, never registered with the OS.
-const {chromium}=require('playwright-core'),path=require('path'),{pathToFileURL}=require('url'),fs=require('fs'),assert=require('assert/strict');
+const {openViewer}=require('./browser.cjs'),path=require('path'),{pathToFileURL}=require('url'),fs=require('fs'),assert=require('assert/strict');
 (async()=>{
  const [file='build/index.html',tag='pad']=process.argv.slice(2);
  fs.mkdirSync('tests',{recursive:true});
- const b=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--enable-gpu','--use-angle=d3d11','--force_high_performance_gpu','--disable-extensions','--disable-background-networking']});
+ const b=await openViewer();
  const errors=[],remote=[];
  try{
   const p=await b.newPage({viewport:{width:1366,height:768}});

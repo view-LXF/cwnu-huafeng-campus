@@ -5,7 +5,10 @@ const optics={value:new T.Vector3(0,0,0)};
 let quality=1,filmFX=null,renderWidth=0,renderHeight=0;
 function setQuality(n){
  quality=clamp(n,0,2);
+ renderPace.reset();
  const high=quality===2,low=quality===0;
+ document.body.classList.toggle('economy',low);
+ setGroundQuality(low);lastStand7.x=1e6;
  if(filmFX){filmFX.dispose();filmFX=null}
  const view=renderer.getContext(),max=renderer.capabilities.maxTextureSize;
  const size=Math.min(max,high?4096:low?1536:3072);
@@ -19,14 +22,6 @@ function setQuality(n){
  resizeView();
  if(typeof syncHUD==='function')syncHUD()
 }
-function resizeView(){
- const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
- camera.aspect=w/h;camera.updateProjectionMatrix();
- const ratio=Math.min([.86,1.1,1.6][quality],devicePixelRatio*(quality===2?1.17:1),Math.sqrt([1320000,2332800,4608000][quality]/(w*h)));
- renderer.setPixelRatio(ratio);renderer.setSize(w,h,false);
- renderWidth=renderer.domElement.width;renderHeight=renderer.domElement.height;
- filmFX?.resize(renderWidth,renderHeight)
-}
 function createFilm(high){
  const sc=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,0,1);
  const tri=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
@@ -39,7 +34,29 @@ function createFilm(high){
  const buf=()=>new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,depthBuffer:false,minFilter:T.LinearFilter,magFilter:T.LinearFilter});
  const near=buf(),far=buf(),wide=buf();
  const vert=`varying vec2 uv0;void main(){uv0=.5+.5*position.xy;gl_Position=vec4(position.xy,0.,1.);}`;
- function shader(uniforms,frag){return new T.ShaderMaterial({uniforms,vertexShader:vert,fragmentShader:'varying vec2 uv0;\n'+frag,depthTest:false,depthWrite:false,toneMapped:false})}
+ // These depth queries are identical over the whole fullscreen triangle.
+ const combineVert=`
+ uniform highp sampler2D dep;
+ uniform vec4 lens;uniform vec3 optics,sunUV;
+ varying vec2 uv0;
+ flat out float sunVisibility;
+ flat out float focusDepth;
+ void main(){
+  uv0=.5+.5*position.xy;gl_Position=vec4(position.xy,0.,1.);
+  sunVisibility=0.;
+  if(sunUV.z>.5){
+   for(int j=-2;j<=2;j++){
+    vec2 dv=vec2(float(j)*.0022,float(j*j)*.0011);
+    sunVisibility+=step(.99988,textureLod(dep,sunUV.xy+dv,0.).r);
+   }
+  }
+  focusDepth=optics.x;
+  if(optics.y>.001&&optics.x<=0.){
+   float d=textureLod(dep,vec2(.5),0.).r;
+   focusDepth=lens.x/(1.-d*(1.-lens.x/lens.y));
+  }
+ }`;
+ function shader(uniforms,frag,vertexShader=vert){return new T.ShaderMaterial({uniforms,vertexShader,fragmentShader:'varying vec2 uv0;\n'+frag,depthTest:false,depthWrite:false,toneMapped:false})}
  const blur=shader({img:{value:null},stepUV:{value:new T.Vector2()},knee:{value:0}},`
  uniform sampler2D img;uniform vec2 stepUV;uniform float knee;
  vec3 tap(vec2 offset){
@@ -53,10 +70,13 @@ function createFilm(high){
   c+=tap(vec2(1.5,0.))+tap(vec2(-1.5,0.))+tap(vec2(0.,1.5))+tap(vec2(0.,-1.5));
   gl_FragColor=vec4(c/12.,1.);
  }`);
- const combine=shader({optics,hdr:{value:rt.texture},dep:{value:rt.depthTexture},bNear:{value:near.texture},bWide:{value:wide.texture},px:{value:new T.Vector2()},lens:{value:new T.Vector4()},weather:weatherUniform,exposure:{value:1},sunUV:{value:new T.Vector3()}},`
- uniform sampler2D hdr,dep,bNear,bWide;
+ const combine=shader({optics,fullFilm:{value:false},hdr:{value:rt.texture},dep:{value:rt.depthTexture},bNear:{value:near.texture},bWide:{value:wide.texture},px:{value:new T.Vector2()},lens:{value:new T.Vector4()},weather:weatherUniform,exposure:{value:1},sunUV:{value:new T.Vector3()}},`
+ uniform sampler2D hdr,bNear,bWide;
+ uniform highp sampler2D dep;
+ flat in float sunVisibility;
+ flat in float focusDepth;
  uniform vec2 px;uniform vec4 lens,weather;uniform float exposure;uniform vec3 sunUV;
- uniform vec3 optics;
+ uniform vec3 optics;uniform bool fullFilm;
  const vec3 luma=vec3(.2126,.7152,.0722);
  float depthAt(vec2 p){
   float d=textureLod(dep,p,0.).r;
@@ -64,12 +84,21 @@ function createFilm(high){
  }
  vec3 viewP(vec2 uv){return vec3((uv*2.-1.)*lens.zw,1.)*depthAt(uv);}
  float interleave(vec2 p){return fract(52.982*.99998*fract(dot(p,vec2(.06711056,.00583715))));}
- float obscurance(vec2 uv,float seed){
-  vec3 o=viewP(uv);
+ float obscurance(vec2 uv,float seed,vec3 o){
+  // Evaluate derivatives before divergent exits. For noticeable depth
+  // changes choose the shallower tangent on either side as in photo mode.
+  vec3 dx=dFdx(o),dy=dFdy(o);
   if(o.z>415.)return 1.;
-  vec3 l=o-viewP(uv-vec2(px.x,0)),r=viewP(uv+vec2(px.x,0))-o;
-  vec3 d=o-viewP(uv-vec2(0,px.y)),u=viewP(uv+vec2(0,px.y))-o;
-  vec3 n=normalize(cross(abs(u.z)<abs(d.z)?u:d,abs(l.z)<abs(r.z)?l:r));
+  float limit=.0001+.14*o.z*px.y*lens.w;
+  if(fullFilm||abs(dx.z)>limit){
+   vec3 l=o-viewP(uv-vec2(px.x,0)),r=viewP(uv+vec2(px.x,0))-o;
+   dx=abs(l.z)<abs(r.z)?l:r;
+  }
+  if(fullFilm||abs(dy.z)>limit){
+   vec3 d=o-viewP(uv-vec2(0,px.y)),u=viewP(uv+vec2(0,px.y))-o;
+   dy=abs(u.z)<abs(d.z)?u:d;
+  }
+  vec3 n=normalize(cross(dy,dx));
   float radius=min(3.7,.63+o.z*.023),sum=0.;
   float size=clamp(radius/(2.*px.y*o.z*lens.w),3.,49.);
   float a=6.283185*seed;
@@ -86,10 +115,9 @@ function createFilm(high){
   }
   return 1.-min(.51,sum*(1.75/float(samples)))*(1.-smoothstep(120.,415.,o.z));
  }
- vec3 defocus(vec3 base,float seed){
+ vec3 defocus(vec3 base,float seed,float z){
   if(optics.y<=.001)return base;
-  float focusAt=optics.x>0.?optics.x:depthAt(vec2(.5));
-  float z=depthAt(uv0),zone=max(.18,focusAt*optics.z);
+  float focusAt=focusDepth,zone=max(.18,focusAt*optics.z);
   float delta=max(0.,abs(z-focusAt)-zone);
   float radius=min(1.,delta/max(.4,z))*optics.y*.016;
   if(radius<px.y*.47)return base;
@@ -97,9 +125,9 @@ function createFilm(high){
   vec3 acc=base;float sum=1.;
   for(int i=0;i<36;i++){
    vec2 q=uv0+dir*vec2(px.x/px.y,1.)*radius*sqrt((float(i)+.5)/36.);
-   float alt=depthAt(q);
    // A sharp nearer subject must not bleed into a distant highlight.
-   float w=z>focusAt? smoothstep(focusAt+zone*.35,focusAt+zone,alt) : 1.;
+   float w=1.;
+   if(z>focusAt)w=smoothstep(focusAt+zone*.35,focusAt+zone,depthAt(q));
    vec3 color=textureLod(hdr,q,0.).rgb;
    w*=1.+min(1.55,dot(color,luma)*.4);
    acc+=color*w;sum+=w;
@@ -114,26 +142,31 @@ function createFilm(high){
   return a/b;
  }
  vec3 lightShaft(vec2 uv){
-  if(sunUV.z<.5)return vec3(0.);
+  if(sunVisibility<.5)return vec3(0.);
   vec2 v=sunUV.xy-uv;
   float r=length(v*vec2(lens.z/lens.w,1.));
   if(r>.72)return vec3(0.);
-  float visible=0.;
-  for(int j=-2;j<=2;j++){
-    vec2 dv=vec2(float(j)*.0022,float(j*j)*.0011);
-    visible+=step(.99988,textureLod(dep,sunUV.xy+dv,0.).r);
-  }
   float glow=.18*exp(-r*6.)+.75*exp(-r*38.);
   float streak=.044*exp(-abs(v.y)*149.-abs(v.x)*5.);
-  return vec3(1.,.658,.318)*(glow+streak)*visible*.2;
+  return vec3(1.,.658,.318)*(glow+streak)*sunVisibility*.2;
  }
  void main(){
   float seed=interleave(gl_FragCoord.xy);
-  vec3 base=texture2D(hdr,uv0).rgb;
-  vec3 adj=(texture2D(hdr,uv0+vec2(px.x,0)).rgb+texture2D(hdr,uv0-vec2(px.x,0)).rgb+texture2D(hdr,uv0+vec2(0,px.y)).rgb+texture2D(hdr,uv0-vec2(0,px.y)).rgb)*.25;
-  vec3 c=mix(base,adj,${high?'.052':'.117'});
-  c=defocus(c,seed);
-  float contact=obscurance(uv0,seed);
+  const float aa=${high?'.052':'.117'};
+  vec3 c;
+  if(fullFilm){
+   vec3 base=texture2D(hdr,uv0).rgb;
+   vec3 adj=(texture2D(hdr,uv0+vec2(px.x,0)).rgb+texture2D(hdr,uv0-vec2(px.x,0)).rgb+texture2D(hdr,uv0+vec2(0,px.y)).rgb+texture2D(hdr,uv0-vec2(0,px.y)).rgb)*.25;
+   c=mix(base,adj,aa);
+  }else{
+   // Two bilinear samples preserve the centre weight. At most 0.37%
+   // of the kernel shifts from the four cardinal taps to the diagonal.
+   vec2 shift=px*(1.-sqrt(1.-aa));
+   c=.5*(texture2D(hdr,uv0+shift).rgb+texture2D(hdr,uv0-shift).rgb);
+  }
+  vec3 point=viewP(uv0);
+  float contact=obscurance(uv0,seed,point);
+  c=defocus(c,seed,point.z);
   c*=vec3(contact,contact*.994+.006,.935*contact+.065);
   vec3 bloom=texture2D(bNear,uv0).rgb*.34+texture2D(bWide,uv0).rgb*.66;
   c+=bloom*(.076+.215*weather.y)+lightShaft(uv0);
@@ -148,7 +181,7 @@ function createFilm(high){
   gl_FragColor=vec4(clamp(c,0.,1.),1.);
   #include <colorspace_fragment>
   gl_FragColor.rgb+=(seed-.5)*.0035;
- }`);
+ }`,combineVert);
  function draw(m,target){fs.material=m;renderer.setRenderTarget(target);renderer.render(sc,cam)}
  function blurTo(src,dst,f){
   blur.uniforms.img.value=src.texture;blur.uniforms.knee.value=src===rt?1:0;
@@ -156,6 +189,7 @@ function createFilm(high){
  }
  const viewSun=new V();
  return {
+  target:rt,
   resize(w,h){
    rt.setSize(w,h);near.setSize(Math.ceil(w/3),Math.ceil(h/3));far.setSize(Math.ceil(w/8),Math.ceil(h/8));wide.setSize(Math.ceil(w/16),Math.ceil(h/16));
    combine.uniforms.px.value.set(1/w,1/h);
@@ -164,6 +198,7 @@ function createFilm(high){
    renderer.setRenderTarget(rt);renderer.render(scene,camera);
    blurTo(rt,near,1.35);blurTo(near,far,1.62);blurTo(far,wide,1.84);
    const u=combine.uniforms,t=Math.tan(camera.fov*Math.PI/360);
+   u.fullFilm.value=studioOpen||shotInProgress;
    u.lens.value.set(camera.near,camera.far,t*camera.aspect,t);u.exposure.value=renderer.toneMappingExposure;
    viewSun.copy(day10.value).multiplyScalar(3900).add(camera.position).project(camera);
    u.sunUV.value.set(.5+.5*viewSun.x,.5+.5*viewSun.y,(tod!==2&&tod!==3&&viewSun.z<1&&Math.abs(viewSun.x)<1&&Math.abs(viewSun.y)<1)?1:0);

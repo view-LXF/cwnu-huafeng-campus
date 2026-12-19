@@ -1,10 +1,9 @@
 // Headless verification for steering, traffic tests and elevation transitions.
-const {chromium}=require('playwright-core'),fs=require('fs'),{pathToFileURL}=require('url'),path=require('path'),assert=require('assert/strict');
+const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=require('url'),path=require('path'),assert=require('assert/strict');
 (async()=>{
  const [src='build/index.html',tag='trip',rates='30,60,120']=process.argv.slice(2);
- const executablePath=process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe';
  fs.mkdirSync('tests',{recursive:true});
- const b=await chromium.launch({executablePath,headless:true,args:['--enable-gpu','--use-angle=d3d11','--force_high_performance_gpu','--disable-extensions','--disable-background-networking']});
+ const b=await openViewer();
  const errors=[],requests=[];
  try{
  const p=await b.newPage({viewport:{width:1366,height:768}});

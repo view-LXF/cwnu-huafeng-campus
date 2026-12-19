@@ -189,13 +189,38 @@ function addBeds(){
    plant(x,h-.12,z,.48+ivy()*.48,.59+ivy()*.77)
   }
  }
- for(const arr of groups.values()){
-  const obj=new T.InstancedMesh(arr[0].flower?petal:leaf,m,arr.length),t=new T.Object3D();
-  arr.forEach(({x,y,z,w,h,rot,flower},i)=>{
-   t.position.set(x,y,z);t.rotation.set(0,rot?0:rng()*6.28,rot);t.scale.set(w,h,w);t.updateMatrix();obj.setMatrixAt(i,t.matrix);
-   const g=.7+rng()*.4;obj.setColorAt(i,flower?new T.Color(1,.85+rng()*.16,.72):new T.Color(g*(.8+rng()*.32),g,g*(.76+rng()*.46)))
-  });
-  obj.computeBoundingSphere();obj.receiveShadow=true;scene.add(obj);fieldDetails.push(obj)
+ // Keep the outside contour of every leaf, including flowers. Only its
+ // centre crease disappears under a pixel. Distant meshes share attributes.
+ function simpleBed(full){
+  const coarse=new T.BufferGeometry(),ix=[],a=full.index.array;
+  for(const name in full.attributes)coarse.setAttribute(name,full.attributes[name]);
+  for(let i=0;i<a.length;){
+   if(a[i+2]===a[i+5]){
+    const k=a[i];ix.push(k,k+1,k+4,k,k+4,k+3);i+=12
+   }else{for(let j=0;j<6;j++)ix.push(a[i++])}
+  }
+  coarse.setIndex(ix);return coarse
+ }
+ const plain=simpleBed(leaf),bloom=simpleBed(petal),t=new T.Object3D();
+ for(const section of groups.values()){
+  const batches=new Map();
+  for(const q of section){
+   q.angle=q.rot?0:rng()*6.28;
+   const g=.7+rng()*.4;
+   q.tint=q.flower?new T.Color(1,.85+rng()*.16,.72):new T.Color(g*(.8+rng()*.32),g,g*(.76+rng()*.46));
+   const key=section.length>=425?Math.floor(q.x/18)*256+Math.floor(q.z/18):0;
+   if(!batches.has(key))batches.set(key,[]);
+   batches.get(key).push(q)
+  }
+  for(const arr of batches.values()){
+   const full=arr[0].flower?petal:leaf,obj=new T.InstancedMesh(full,m,arr.length);
+   arr.forEach(({x,y,z,w,h,rot,angle,tint},i)=>{
+    t.position.set(x,y,z);t.rotation.set(0,angle,rot);t.scale.set(w,h,w);t.updateMatrix();
+    obj.setMatrixAt(i,t.matrix);obj.setColorAt(i,tint)
+   });
+   obj.computeBoundingSphere();obj.receiveShadow=true;scene.add(obj);fieldDetails.push(obj);
+   obj.userData.full=full;obj.userData.plain=arr[0].flower?bloom:plain
+  }
  }
 }
 function addLeafLitter(){
@@ -239,161 +264,270 @@ function updateWeather(){
 }
 function livingCampus(){treeRange();
  pointsLamp.material.uniforms.height.value=renderHeight;
- const reach=quality===2?115:quality===1?85:46;
- for(const o of fieldDetails)o.visible=o.boundingSphere.center.distanceToSquared(camera.position)<(o.boundingSphere.radius+reach)**2;
+ const reach=quality===2?115:quality===1?85:32;
+ const crease=quality===2?42:quality===1?24:8;
+ for(const o of fieldDetails){
+  const d=o.boundingSphere.center.distanceToSquared(camera.position),r=o.boundingSphere.radius;
+  o.visible=d<(r+reach)**2;
+  if(!o.visible)continue;
+  const {full,plain}=o.userData;
+  if(d>(r+crease+2)**2)o.geometry=plain;
+  else if(d<(r+crease-2)**2)o.geometry=full
+ }
  if(rainVeil.visible)rainVeil.geometry.setDrawRange(0,[3100,7800,10400][quality]);
 }
 
-// Between the local crowns and the skyline keep the same trunks and colours.
-// Subset the existing cluster fans, avoiding per-frame instance matrix copies.
+// Share repeated fan corners. Near crowns keep every triangle and its UV.
+// At distance, the same four corners carry the entire textured spray.
 const woodLots=[],standGeometry=new Map();
+function standMesh7(src,step,pick,order,stride=1,scale=1){
+ const g=new T.BufferGeometry(),index=[];
+ const count=Math.ceil(src.attributes.position.count/(step*stride));
+ for(const name in src.attributes){
+  const a=src.attributes[name],size=a.itemSize,data=new Float32Array(count*pick.length*size);
+  let n=0;
+  for(let i=0;i<a.count;i+=step*stride)for(const j of pick)for(let k=0;k<size;k++){
+   const v=a.array[(i+j)*size+k],center=a.array[(i+2)*size+k];
+   data[n++]=name==='position'&&scale!==1?center+(v-center)*scale:v
+  }
+  g.setAttribute(name,new T.BufferAttribute(data,size))
+ }
+ for(let i=0;i<count;i++)for(const j of order)index.push(i*pick.length+j);
+ g.setIndex(index);g.computeBoundingSphere();return g
+}
+function crownFans7(src,stride=1,scale=1){
+ return stride===1?standMesh7(src,12,[0,1,4,7,2],[0,1,4,1,2,4,2,3,4,3,0,4]):
+  standMesh7(src,12,[0,1,4,7],[0,1,2,0,2,3],stride,scale)
+}
 function registerStand(leaf,bark,kind){
  if(!standGeometry.has(kind)){
   const src=leaf.geometry,b=bark.geometry;
-  function lod(stride,scale){
-   const g=new T.BufferGeometry();
-   for(const attr of ['position','normal','uv']){
-    const a=src.attributes[attr],arr=[],s=a.itemSize;
-    for(let i=0;i<a.count;i+=12*stride){
-     for(let j=i;j<i+12;j++)for(let k=0;k<s;k++){
-      let v=a.array[j*s+k];
-      if(attr==='position'){
-       const center=a.array[(i+2)*s+k];
-       v=center+(v-center)*scale;
-      }
-      arr.push(v)
-     }
-    }
-    g.setAttribute(attr,new T.Float32BufferAttribute(arr,s))
-   }
-   g.computeBoundingSphere();return g
-  }
   const trunk=new T.BufferGeometry();
-  for(let name of ['position','normal'])trunk.setAttribute(name,new T.BufferAttribute(b.attributes[name].array.slice(0,42*3),3));
-  const hollow=new T.BufferGeometry();
-  const stems=[];
+  for(const name of ['position','normal'])trunk.setAttribute(name,new T.BufferAttribute(b.attributes[name].array.slice(0,42*3),3));
+  const hollow=new T.BufferGeometry(),stems=[];
   for(let i=0;i<7;i+=2)for(const j of [0,1,2])stems.push(...b.attributes.position.array.slice((i*6+j)*3,(i*6+j+1)*3));
   hollow.setAttribute('position',new T.Float32BufferAttribute(stems,3));hollow.computeVertexNormals();
-  standGeometry.set(kind,[[src,b],[lod(3,1.17),trunk],[lod(5,1.31),trunk],[lod(8,1.57),hollow]])
+  const limbs=src=>standMesh7(src,6,[0,1,2,5],[0,1,2,2,1,3]);
+  const pole=limbs(trunk);
+  standGeometry.set(kind,[[crownFans7(src),limbs(b)],[crownFans7(src,2,1.16),pole],[crownFans7(src,5,1.31),pole],[crownFans7(src,8,1.57),hollow]])
  }
- leaf.computeBoundingBox();bark.computeBoundingBox();
- woodLots.push({leaf,bark,kind,bounds:leaf.boundingBox.clone().expandByScalar(4),lod:0})
+ // Batch by species and detail, rather than by an entire neighbourhood.
+ // Each tree occupies one slot. A level change swaps at most two instances.
+ const n=leaf.count,tiers=[];
+ for(const [crown,stem] of standGeometry.get(kind)){
+  const a=new T.InstancedMesh(crown,leaf.material,n),b=new T.InstancedMesh(stem,bark.material,n);
+  a.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  b.instanceMatrix=a.instanceMatrix;
+  a.instanceColor=new T.InstancedBufferAttribute(new Float32Array(n*3),3).setUsage(T.DynamicDrawUsage);
+  for(const o of [a,b]){
+   o.castShadow=o.receiveShadow=true;o.frustumCulled=o.matrixAutoUpdate=o.visible=false;
+   o.boundingSphere=new T.Sphere(new V(),5000);o.count=0;scene.add(o)
+  }
+  const lot={leaf:a,bark:b,kind,lod:tiers.length,distance:Infinity,order:new Uint32Array(n),min:n,max:0};
+  woodLots.push(lot);tiers.push(lot)
+ }
+ stands7.push({leaf,tiers,levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
 }
-function treeRange(){
- for(const group of woodLots){
-  const distance=group.bounds.distanceToPoint(camera.position);
-  group.distance=distance;
-  const lod=distance>[642,853,1156][quality]?3:distance>[316,445,734][quality]?2:distance>[94,142,259][quality]?1:0;
-  if(group.lod!==lod){
-   group.lod=lod;
-   const pair=standGeometry.get(group.kind)[lod];
-   group.leaf.geometry=pair[0];group.bark.geometry=pair[1]
+const stands7=[],standPoint7=new V(1e6,1e6,1e6);
+const standBands7=[[51,171,375],[182,441,808],[293,782,1200]];
+const standForward7=new V(),standAxis7=new V();
+let standQuality7=-1,standHalf7=0;
+function changeTree7(src,lot,slot,id){
+ const a=lot.leaf,orig=src.leaf;
+ lot.order[slot]=id;src.slots[id]=slot;
+ for(let i=slot*16,j=id*16;i<slot*16+16;)a.instanceMatrix.array[i++]=orig.instanceMatrix.array[j++];
+ for(let i=slot*3,j=id*3;i<slot*3+3;)a.instanceColor.array[i++]=orig.instanceColor.array[j++];
+ lot.min=Math.min(slot,lot.min);lot.max=Math.max(slot+1,lot.max)
+}
+function treeRange(bake=false){
+ const p=camera.position,changed=standQuality7!==quality;
+ const trim=!bake&&quality===0;
+ // Keep all nearby blockers, including trees outside the main view that
+ // may appear in a mirror. Farther out, include a margin for fast pans.
+ const half=trim?Math.atan(Math.hypot(1,camera.aspect)*Math.tan(camera.fov*Math.PI/360)):0;
+ if(trim)camera.getWorldDirection(standForward7);
+ if(!bake&&!changed&&standPoint7.distanceToSquared(p)<9&&(!trim||
+    Math.abs(standHalf7-half)<.04&&standAxis7.dot(standForward7)>.993))return;
+ const cutoff=Math.cos(half+.258);
+ standAxis7.copy(standForward7);standHalf7=half;
+ standQuality7=bake?-1:quality;standPoint7.copy(p);
+ const bands=standBands7[quality],a=bands[0]**2,b=bands[1]**2,c=bands[2]**2;
+ for(const src of stands7){
+  const {leaf,levels,tiers,slots}=src,matrices=leaf.instanceMatrix.array;
+  for(const lot of tiers)lot.distance=Infinity;
+  for(let i=0,j=12;i<leaf.count;i++,j+=16){
+   const x=matrices[j]-p.x,y=matrices[j+1]+4-p.y,z=matrices[j+2]-p.z;
+   const d=x*x+y*y+z*z;
+   const from=levels[i];
+   let to=bake?0:d>c?3:d>b?2:d>a?1:0;
+   if(trim&&d>390*390&&x*standAxis7.x+y*standAxis7.y+z*standAxis7.z<Math.sqrt(d)*cutoff)to=4;
+   if(to!==from){
+    if(!changed&&to<4&&from<4&&Math.abs(to-from)===1&&Math.abs(Math.sqrt(d)-bands[Math.min(to,from)])<6)to=from;
+    else{
+     if(from<4){
+      const last=tiers[from],slot=slots[i],tail=--last.leaf.count;
+      if(slot!==tail)changeTree7(src,last,slot,last.order[tail])
+     }
+     if(to<4)changeTree7(src,tiers[to],tiers[to].leaf.count++,i);
+     levels[i]=to
+    }
+   }
+   if(to<4&&d<tiers[to].distance)tiers[to].distance=d
+  }
+  for(const lot of tiers){
+   const {leaf:a,bark:b}=lot;
+   lot.distance=Math.sqrt(lot.distance);
+   b.count=a.count;a.visible=b.visible=a.count>0;
+   if(lot.min<lot.max){
+    for(const attr of [a.instanceMatrix,a.instanceColor]){
+     const old=attr.updateRanges[0],begin=lot.min*attr.itemSize,end=lot.max*attr.itemSize;
+     if(old){
+      const finish=Math.max(end,old.start+old.count);
+      old.start=Math.min(begin,old.start);old.count=finish-old.start
+     }else attr.addUpdateRange(begin,end-begin);
+     attr.needsUpdate=true
+    }
+    lot.min=leaf.count;lot.max=0
+   }
   }
  }
 }
-
 
 // Projected pavement mirror. On sloping roads the plane is fitted to the
 // decks under the camera; high camera angles fall back to a height-field ray.
 const wetEye=new T.PerspectiveCamera();
 const wetTarget=new T.WebGLRenderTarget(800,450,{depthBuffer:true,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
-const wetUniforms={roadMirror:{value:null},roadProject:{value:new T.Matrix4()},roadPlane:{value:new T.Vector4()},roadFactor:{value:0}};
-const wetHistory={t:-1,position:new V(1e6,0,1e6),rotation:new T.Quaternion(),mood:-1,lens:0,aspect:0,car:false,brake:0};
+const wetUniforms={roadMirror:{value:null},roadProject:{value:new T.Matrix4()},roadPlane:{value:new T.Vector4()},
+ roadShift:{value:new T.Vector4(0,0,0,0)},roadTurn:{value:new T.Quaternion()},roadFactor:{value:0}};
+const wetHistory={t:-1,position:new V(),rotation:new T.Quaternion(),mood:-1,lens:0,aspect:0,
+ car:false,signal:0,vehicle:new V(),orientation:new T.Quaternion(),mode:'',rig:0};
+const wetDirection=new V(),wetPoint=new V(),wetNormal=new V(),wetPlane=new T.Plane(),wetN=new T.Vector4(),wetCorner=new T.Vector4();
 function wetPavement(){
- const u=wetUniforms;
- u.roadFactor.value=0;
- if(weatherUniform.value.x<=0||quality===0||camera.position.y-level(camera.position.x,camera.position.z)>14)return;
+ const u=wetUniforms,last=wetHistory,shift=u.roadShift.value;
+ u.roadFactor.value=0;shift.set(0,0,0,0);
+ if(weatherUniform.value.x<=0||quality===0||camera.position.y-level(camera.position.x,camera.position.z)>14){last.mood=-1;return}
  const eye=camera.position,now=clock.value,lens=camera.fov;
- const brake=car.visible?car.getObjectByName('Stop lights').material.emissiveIntensity:0;
- if(wetHistory.mood===tod&&wetHistory.aspect===camera.aspect&&wetHistory.car===car.visible&&wetHistory.brake===brake){
-  // The projection matrix saved with the image remains valid between frames.
-  // Speed-dependent FoV changes must not force a second full render each tick.
-  const move=eye.distanceToSquared(wetHistory.position),angle=camera.quaternion.angleTo(wetHistory.rotation);
-  const steady=move<.00018&&angle<.0007&&Math.abs(lens-wetHistory.lens)<.015;
-  const slow=quality===1;
-  if(steady||(!shotInProgress&&Math.abs(lens-wetHistory.lens)<1.15&&(now-wetHistory.t)<(slow?.047:.025)&&move<(slow?.78:.252)&&angle<(slow?.041:.022))){
+ const signal=car.visible?hfSignal.value.x+2*hfSignal.value.y:0;
+ if(!shotInProgress&&last.mood===tod&&last.mode===mode&&last.aspect===camera.aspect&&last.car===car.visible&&last.rig===cameraRig&&last.signal===signal){
+  const move=eye.distanceToSquared(last.position),angle=camera.quaternion.angleTo(last.rotation);
+  const drive=car.visible,travel=drive?car.position.distanceToSquared(last.vehicle):0;
+  const turn=drive?car.quaternion.angleTo(last.orientation):0,zoom=Math.abs(lens-last.lens);
+  const steady=Math.max(move,travel)<.00018&&angle<.0007&&turn<.0007&&zoom<.015;
+  // Reuse only on the same grade and deck. Bound pose error even at low fps.
+  const a=drive?last.vehicle:last.position,b=drive?car.position:eye,p=u.roadPlane.value;
+  const lift=Math.abs((a.x-b.x)*p.x+(a.y-b.y)*p.y+(a.z-b.z)*p.z);
+  const slow=quality===1,age=now-last.t;
+  if(steady||(age>=0&&age<(slow?.078:.046)&&zoom<1.15&&lift<.055&&
+    Math.max(move,travel)<(slow?1.5:.72)&&angle<(slow?.052:.032)&&turn<(slow?.041:.029))){
+   if(drive){
+    // Map this pose to the captured one. A light about .86 m above the
+    // pavement also has parallax if the chase arm swings or rises.
+    const turn=u.roadTurn.value.copy(car.quaternion).invert().premultiply(last.orientation);
+    const norm=wetNormal.set(p.x,p.y,p.z),height=norm.dot(eye)+p.w;
+    const mirrored=wetDirection.copy(eye).addScaledVector(norm,-2*height).sub(b).applyQuaternion(turn).add(a);
+    const parallax=.86/(.86+Math.max(.27,height)),cached=wetEye.position;
+    shift.set(a.x-b.x+(cached.x-mirrored.x)*parallax,a.y-b.y+(cached.y-mirrored.y)*parallax,
+      a.z-b.z+(cached.z-mirrored.z)*parallax,1)
+   }
    u.roadFactor.value=1;return
   }
  }
- const dir=camera.getWorldDirection(new V());
+ last.mood=-1;
+ const dir=camera.getWorldDirection(wetDirection);
  const x=mode==='drive'?pos.x:eye.x+dir.x*2,z=mode==='drive'?pos.z:eye.z+dir.z*2;
- const y=hfWheelHeight(x,z,level(x,z));
- const planePoint=new V(x,y-.035,z);
- const h=(xx,zz)=>hfWheelHeight(xx,zz,clamp(level(xx,zz),y-.32,y+.32));
+ const layer=trail?.id===4?'road':trail?.id===5?'tunnel':trail?.id===1||trail?.id===2?'deck':'auto';
+ const y=hfWheelHeight(x,z,level(x,z,layer));
+ const planePoint=wetPoint.set(x,y-.035,z);
+ const h=(xx,zz)=>hfWheelHeight(xx,zz,clamp(level(xx,zz,layer),y-.32,y+.32));
  const gx=clamp((h(x+1.8,z)-h(x-1.8,z))/3.6,-.155,.155);
  const gz=clamp((h(x,z+1.8)-h(x,z-1.8))/3.6,-.155,.155);
- const norm=new V(-gx,1,-gz).normalize();
- const plane=new T.Plane().setFromNormalAndCoplanarPoint(norm,planePoint);
+ const norm=wetNormal.set(-gx,1,-gz).normalize();
+ const plane=wetPlane.setFromNormalAndCoplanarPoint(norm,planePoint);
  const dist=plane.distanceToPoint(eye);if(dist<.27)return;
- wetHistory.position.copy(eye);wetHistory.rotation.copy(camera.quaternion);wetHistory.lens=lens;wetHistory.mood=tod;wetHistory.t=now;
- wetHistory.aspect=camera.aspect;wetHistory.car=car.visible;wetHistory.brake=brake;
  const cam=wetEye;
  cam.position.copy(eye).addScaledVector(norm,-2*dist);
  cam.up.set(0,1,0).applyQuaternion(camera.quaternion).reflect(norm);
- cam.lookAt(cam.position.clone().add(dir.reflect(norm)));cam.updateMatrixWorld();
+ cam.lookAt(dir.reflect(norm).add(cam.position));cam.updateMatrixWorld();
  cam.projectionMatrix.copy(camera.projectionMatrix);
  const a=cam.projectionMatrix.elements;a[0]*=.92;a[5]*=.92;
  u.roadProject.value.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
  u.roadPlane.value.set(norm.x,norm.y,norm.z,plane.constant);
  plane.constant-=.096;plane.applyMatrix4(cam.matrixWorldInverse);
- const n=new T.Vector4(...plane.normal.toArray(),plane.constant);
- const corner=new T.Vector4((Math.sign(n.x)+a[8])/a[0],(Math.sign(n.y)+a[9])/a[5],-1,(1+a[10])/a[14]);
- n.multiplyScalar(2/n.dot(corner));
+ const n=wetN.set(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
+ const corner=wetCorner.set((Math.sign(n.x)+a[8])/a[0],(Math.sign(n.y)+a[9])/a[5],-1,(1+a[10])/a[14]);
+ // No reflected ray reaches the plane when the lens points entirely up.
+ const span=n.dot(corner);if(!(span>1e-5))return;
+ n.multiplyScalar(2/span);
  a[2]=n.x;a[6]=n.y;a[10]=n.z+1;a[14]=n.w;
  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
  const prev=renderer.getRenderTarget(),shadow=renderer.shadowMap.autoUpdate,rain=rainVeil.visible;
  // Avoid a read/write loop even on fragments that do not use the mirror.
- u.roadMirror.value=null;
+ u.roadMirror.value=null;u.roadFactor.value=-1;
  try{
   rainVeil.visible=false;renderer.shadowMap.autoUpdate=false;sky.position.copy(cam.position);
   renderer.setRenderTarget(wetTarget);secondaryPass(false);renderer.render(scene,cam)
  }finally{
   primaryPass();
   renderer.setRenderTarget(prev);renderer.shadowMap.autoUpdate=shadow;sky.position.copy(eye);
-  rainVeil.visible=rain;u.roadMirror.value=wetTarget.texture;u.roadFactor.value=1
+  rainVeil.visible=rain;u.roadMirror.value=wetTarget.texture;u.roadFactor.value=0
  }
+ last.position.copy(eye);last.rotation.copy(camera.quaternion);last.lens=lens;last.mood=tod;last.t=now;
+ last.aspect=camera.aspect;last.mode=mode;last.rig=cameraRig;last.car=car.visible;last.signal=signal;
+ if(car.visible){last.vehicle.copy(car.position);last.orientation.copy(car.quaternion)}
+ u.roadFactor.value=1
 }
 
-// The paint and tinted glass share a local cubemap. A moving update renders
-// one face at a time into a second cube and swaps only after all six finish.
-// Stopped vehicles reuse the probe, even while the user orbits the camera.
-const cabinProbe={map:{value:null},weight:{value:0},front:null,back:null,eye:null,
- position:new V(1e6,0,0),mood:-1,face:0,frame:0};
+// Build a complete cube offscreen, one face per frame at most. Keep the last
+// two completed cubes available during the short paint/glass transition.
+const cabinProbe={map:{value:null},previous:{value:null},weight:{value:0},fade:{value:1},
+ front:null,back:null,history:null,eye:null,position:new V(),last:new V(),mood:-1,face:0,wait:0,stamp:0};
 function refreshCoachwork(){
  const c=cabinProbe;
- c.weight.value=0;
- if(!car.visible||quality===0||cameraRig===2)return;
+ if(!car.visible||quality===0||cameraRig===2){c.weight.value=0;return}
  if(!c.eye){
   const buffer=()=>new T.WebGLCubeRenderTarget(160,{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
-  c.front=buffer();c.back=buffer();c.eye=new T.CubeCamera(.36,335,c.back);
+  c.front=buffer();c.back=buffer();c.history=buffer();c.eye=new T.CubeCamera(.36,335,c.back);
+  // CubeCamera.update() normally orients the six children on first use.
+  c.eye.coordinateSystem=renderer.coordinateSystem;c.eye.updateCoordinateSystem()
  }
- const moved=car.position.distanceToSquared(c.position);
- const reset=c.mood!==tod||moved>256;
- c.weight.value=1;
- if(!reset&&!c.face&&moved<(quality===2?2.5:8.6))return;
- if(!reset&&quality===1&&(c.frame++%3)!==0)return;
+ // Compare consecutive positions. At low frame rates a normal drive can
+ // travel more than 16 m during one balanced-quality cube refresh.
+ if(c.mood!==tod||car.position.distanceToSquared(c.last)>256){
+  c.mood=tod;c.face=c.wait=0;c.map.value=c.previous.value=null;c.weight.value=0;c.fade.value=1
+ }
+ c.last.copy(car.position);
+ const photo=shotInProgress||frozen,moved=car.position.distanceToSquared(c.position);
+ if(c.map.value){
+  c.weight.value=photo?1:Math.min(1,c.weight.value+.25);
+  c.fade.value=photo?1:Math.min(1,c.fade.value+.25);
+  if(!c.face&&moved<(photo?.0001:quality===2?2.5:8.6))return;
+  if(!photo&&quality===1&&c.wait>0&&clock.value-c.stamp<.09){c.wait--;return}
+ }
  const old=renderer.getRenderTarget(),rain=rainVeil.visible,glow=pointsLamp.visible;
  const skyScale=sky.scale.x,oldShadow=renderer.shadowMap.autoUpdate;
  try{
   car.visible=rainVeil.visible=pointsLamp.visible=false;
   renderer.shadowMap.autoUpdate=false;secondaryPass(true);
   sky.scale.setScalar(.060);
-  if(!c.face||reset){
+  if(!c.face||photo){
    c.face=0;c.position.copy(car.position);
    c.eye.position.copy(c.position);c.eye.position.y+=1.18;
-   c.eye.updateMatrixWorld();c.eye.renderTarget=c.back;
+   c.eye.updateMatrixWorld();c.eye.renderTarget=c.back
   }
   sky.position.copy(c.eye.position);
-  if(reset){
-   c.back.texture.generateMipmaps=true;c.eye.update(renderer,scene);c.face=6
-  }else{
+  // Only explicit still-image export completes all faces synchronously.
+  do{
    c.back.texture.generateMipmaps=c.face===5;
    renderer.setRenderTarget(c.back,c.face);
    renderer.render(scene,c.eye.children[c.face]);c.face++
-  }
+  }while(photo&&c.face<6);
+  c.wait=2;c.stamp=clock.value;
   if(c.face===6){
-   c.mood=tod;c.face=0;c.map.value=c.back.texture;
-   [c.front,c.back]=[c.back,c.front]
+   c.face=0;
+   c.previous.value=c.map.value;c.map.value=c.back.texture;
+   c.fade.value=photo||!c.previous.value?1:.25;
+   c.weight.value=photo||c.previous.value?1:.25;
+   const free=c.history;c.history=c.front;c.front=c.back;c.back=free
   }
  }finally{
   primaryPass();renderer.shadowMap.autoUpdate=oldShadow;renderer.setRenderTarget(old);car.visible=true;rainVeil.visible=rain;pointsLamp.visible=glow;
@@ -410,9 +544,10 @@ function secondaryPass(cube){
  for(const {twigs,branches} of woody7){skip(twigs);skip(branches)}
  for(const o of fieldDetails)skip(o);
  for(const lot of woodLots){
-  const far=cube?305:quality===1?565:815;
+  const far=cube?305:quality===0?380:quality===1?565:815;
   if(lot.distance>far){skip(lot.leaf);skip(lot.bark);continue}
-  const tier=cube?(lot.distance>95?3:1):(lot.distance>236?3:lot.distance>66?2:quality===2?0:1);
+  const tier=cube||quality===0?(lot.distance>95?3:1):(lot.distance>236?3:lot.distance>66?2:quality===2?0:1);
+  if(quality<2&&lot.distance>285)skip(lot.bark);
   if(tier<=lot.lod)continue;
   const p=standGeometry.get(lot.kind)[tier];simplifiedStands.push(lot);
   lot.leaf.geometry=p[0];lot.bark.geometry=p[1]

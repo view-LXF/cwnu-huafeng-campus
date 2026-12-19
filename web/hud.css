@@ -49,7 +49,7 @@ body.driving #gear{display:block;position:relative;font:600 14px Bahnschrift,Ari
 #gear strong{font:italic 600 clamp(40px,4.5vw,76px)/1 Bahnschrift,'Segoe UI',sans-serif;letter-spacing:-.045em;font-variant-numeric:tabular-nums;margin:0 6px}
 #shift{color:var(--accent);font:italic 600 18px Bahnschrift,sans-serif}
 #meter{height:5px;transform:skewX(-25deg);background:#ffffff40;width:126px;overflow:hidden;mask:repeating-linear-gradient(90deg,#000 0 9px,transparent 9px 12px);margin:6px 0 0}
-#meter i{background:var(--accent);display:block;min-width:8px;height:100%;width:0}
+#meter i{background:var(--accent);display:block;height:100%;transform:translateX(clamp(calc(8px - 100%),var(--offset,-100%),0%))}
 body.driving #carControls{display:flex;min-height:auto;border-radius:10px}
 #carControls button{min-height:32px;padding:0 10px}
 #carControls #peek{display:none;touch-action:none;font-size:12px;white-space:nowrap}
@@ -225,3 +225,8 @@ body.driving #pedals #brake{display:flex}
 @media(max-height:545px){#toast{top:108px;font-size:11px;padding:6px 10px}}
 @media(pointer:fine){#unhide:not(:focus-visible):not(:hover){animation:retreat 1s 2.5s forwards}@keyframes retreat{to{opacity:0}}}
 @media(max-width:480px){#results .bookmark{gap:8px;min-height:60px;padding:6px}#results .bookmark img{width:74px;height:44px}#results .bookmark small{font-size:11px}}
+
+/* Keep the HUD compositable on integrated graphics while panning. */
+.economy :is(.bar,#find,#back,#film,#quiet,#unhide,#carControls,#guidance,#map,#photoDock){
+ backdrop-filter:none;background-color:#0c222de8
+}

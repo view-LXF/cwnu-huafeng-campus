@@ -1,9 +1,9 @@
 // Offline smoke/throughput test of the local WebGL build. Use a fresh Chromium profile.
-const {chromium}=require('playwright-core'),fs=require('fs'),{pathToFileURL}=require('url'),path=require('path');
+const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=require('url'),path=require('path');
 (async()=>{
  const [src='build/index.html',tag='sample',preset='1',width=1280,height=720,span=90]=process.argv.slice(2);
  fs.mkdirSync('tests',{recursive:true});
- const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--enable-gpu','--use-angle=d3d11','--force_high_performance_gpu','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-extensions','--no-first-run','--disable-background-networking']});
+ const browser=await openViewer();
  const errors=[],report={tag,viewport:[+width,+height],quality:preset,errors,results:[]};
  try{
   const page=await browser.newPage({viewport:{width:+width,height:+height}});
@@ -13,7 +13,7 @@ const {chromium}=require('playwright-core'),fs=require('fs'),{pathToFileURL}=req
   await page.goto(pathToFileURL(path.resolve(src)).href,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.ready||document.querySelector('#progress')?.textContent.includes('Chrome'),null,{timeout:70000});if(!await page.evaluate(()=>window.ready))throw Error(await page.locator('#progress').textContent());
   report.started=Date.now()-start;
-  report.meta=await page.evaluate(()=>{frozen=true;let gl=renderer.getContext();return {gpu:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL),programs:renderer.info.programs.length}});
+  report.meta=await page.evaluate(()=>{frozen=true;const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return {gpu:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER),programs:renderer.info.programs.length}});
   console.log(report.meta,report.started);
   for(let q of preset.split(',')){
    await page.evaluate(q=>{if(typeof setQuality==='function'&&quality!==+q)setQuality(+q)},q);

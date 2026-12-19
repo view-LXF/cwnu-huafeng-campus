@@ -2,7 +2,7 @@
 // the same three-dimensional scene, exposure, focus distance and framing.
 let studioOpen=false,restoreHUD=false,savingPhoto=false;
 function photoSize(){
- const side=Math.min(renderer.capabilities.maxTextureSize,Math.max(renderWidth,renderHeight,2560));
+ const side=Math.min(renderer.capabilities.maxTextureSize,Math.max(fullWidth,fullHeight,2560));
  const a=camera.aspect,w=Math.round(a>=1?side:side*a),h=Math.round(a>=1?side/a:side);
  return [Math.max(w,1),Math.max(h,1)]
 }
@@ -23,7 +23,7 @@ function applyOptics(){
 function setStudio(enabled){
  if(enabled===studioOpen)return;
  lockHand();
- studioOpen=enabled;pressed={};speed=0;drag=null;clearStick();hideNotice();
+ studioOpen=enabled;resumePace();resizeView();pressed={};speed=0;drag=null;clearStick();hideNotice();
  if(guide)guide.cruise=false;
  if(enabled){
   if(playing)stop();
@@ -44,15 +44,13 @@ function setStudio(enabled){
 }
 function savePhoto(large){
  if(savingPhoto)return;
- const [w,h]=large?photoSize():[renderWidth,renderHeight];
+ if(resizeAt)resizeView();
+ const [w,h]=large?photoSize():[fullWidth,fullHeight];
  const resize=renderWidth!==w||renderHeight!==h;
  const name=$('title').textContent.replace(/[\\/:*?"<>|]/g,'-')+' · '+moods[tod][0]+'.png';
  savingPhoto=shotInProgress=true;
  try{
-  if(resize){
-   renderer.setPixelRatio(1);renderer.setSize(w,h,false);
-   renderWidth=w;renderHeight=h;filmFX?.resize(w,h)
-  }
+  if(resize)setFrameSize(w,h);
   render();
   $('world').toBlob(blob=>{
    savingPhoto=false;
@@ -64,7 +62,7 @@ function savePhoto(large){
  }catch(err){
   savingPhoto=false;announce('保存失败，请降低画质后重试');console.warn(err)
  }finally{
-  shotInProgress=false;
+  shotInProgress=false;resumePace();
   if(resize){resizeView();render()}
  }
 }
@@ -78,8 +76,8 @@ function setupStudio(){
  $('saveStudio').onclick=()=>savePhoto(true);
  for(const id of ['ev','focusRange','iris'])$(id).oninput=applyOptics;
  addEventListener('keydown',e=>{
-  if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||document.querySelector('dialog[open]'))return;
   if(!studioOpen&&e.code!=='KeyO')return;
+  if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||document.querySelector('dialog[open]'))return;
   if(!studioOpen&&e.target.matches?.('input,textarea,select'))return;
   e.stopImmediatePropagation();
   if(e.repeat)return;

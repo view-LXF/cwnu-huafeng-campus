@@ -41,7 +41,7 @@ def table(name):
 
 def bundle():
     js = text("web/viewer.js")
-    for name in ("atmosphere","film","surfaces","landscape","interface","navigation","chassis","studio","gamepad"):
+    for name in ("atmosphere","film","surfaces","landscape","interface","navigation","chassis","studio","gamepad","visibility","pacing"):
         src = Path("web",name+".js")
         marker = f"/* import {name} */"
         if js.count(marker) != 1:

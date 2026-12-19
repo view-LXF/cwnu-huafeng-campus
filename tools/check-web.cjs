@@ -1,9 +1,9 @@
 // Product regression for the actual local release file. No external services.
-const {chromium}=require('playwright-core'),fs=require('fs'),{pathToFileURL}=require('url'),path=require('path'),assert=require('assert/strict');
+const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=require('url'),path=require('path'),assert=require('assert/strict');
 (async()=>{
  const [src='build/index.html',tag='regression']=process.argv.slice(2);
  fs.mkdirSync('tests',{recursive:true});
- const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--enable-gpu','--use-angle=d3d11','--force_high_performance_gpu','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-extensions','--no-first-run','--disable-background-networking']});
+ const browser=await openViewer();
  const errors=[],warnings=[],requests=[];
  let passes=0;
  const ok=(condition,what)=>{assert.ok(condition,what);console.log('OK',++passes,what)};

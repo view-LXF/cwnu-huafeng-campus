@@ -23,22 +23,39 @@ function syncHUD(){
  document.body.classList.toggle('walking',mode==='walk'||!!trail);
  $('showMap').checked=!$('map').classList.contains('gone');
  $('showTouch').checked=document.body.classList.contains('touch');
+ $('autoRes').checked=autoResolution;
  $('showFps').checked=showStats;
  $('unhide').hidden=studioOpen||!$('ui').classList.contains('gone');
  $('fps').hidden=studioOpen||!showStats||!$('unhide').hidden;
  lastHUDMode=mode+playing;
 }
+function hudText(id,s){
+ const el=$(id);if(el.textContent!==s)el.textContent=s
+}
+let meterFill,badgeX,badgeY,badgeZ,badgeAltitude;
+function updateBadge(){
+ if(trail)return hudText('badge',Math.round(trail.at)+' / '+Math.round(trail.length)+' m');
+ if(mode==='drive')return hudText('badge',Math.round(Math.abs(speed)*3.6)+' km/h');
+ const {x,y,z}=pos;
+ if(x!==badgeX||y!==badgeY||z!==badgeZ){
+  badgeX=x;badgeY=y;badgeZ=z;
+  badgeAltitude='离地 '+Math.max(0,Math.round(y-level(x,z)))+' m'
+ }
+ hudText('badge',badgeAltitude)
+}
 function updateHUD(){
  if(!hudActive)return;
  if(lastHUDMode!==mode+playing)syncHUD();
- if(mode==='drive'){
-  const v=Math.abs(speed)*3.6;
-  $('speed').textContent=Math.round(v);$('shift').textContent=speed<-.045?'R':'D';
-  $('meter').firstElementChild.style.width=Math.round(v/64.8*100)+'%'
+ if(mode==='drive'&&!$('ui').classList.contains('gone')){
+  const v=Math.abs(speed)*3.6,fill=Math.round(v/64.8*100);
+  hudText('speed',String(Math.round(v)));hudText('shift',speed<-.045?'R':'D');
+  if(fill!==meterFill){
+   meterFill=fill;$('meter').firstElementChild.style.setProperty('--offset',(fill-100)+'%')
+  }
  }
  if(showStats){
   const now=performance.now();statCount++;
-  if(now-statStart>750){$('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight;statStart=now;statCount=0}
+  if(now-statStart>750){$('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight+(adapterLabel?' · '+adapterLabel:'');statStart=now;statCount=0}
  }
  soundFrame()
 }
@@ -161,12 +178,26 @@ function filterHits(){
  if(!hits.length){const el=document.createElement('p');el.textContent='没有找到匹配的地点。试试「图书馆」或「通贤桥」。';list.append(el)}
 }
 function setupTouch(){
- const stick=$('stick'),control=e=>{
+ const stick=$('stick'),knob=stick.firstElementChild;
+ let queued=false;
+ function paint(){
+  queued=false;
+  if(pilot.id===null)return;
+  const m=pilot.radius;
+  knob.style.transform='translate('+pilot.x*m+'px,'+(-pilot.y*m)+'px)'
+ }
+ const control=e=>{
   if(pilot.id!==e.pointerId)return;
-  const r=stick.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
+  // This fixed control moves only when the viewport changes. Read its bounds once per gesture.
+  const r=pilot.bounds??=stick.getBoundingClientRect();
+  if(!r.width||!r.height){clearStick();return}
+  const x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
   const m=r.width*.33,scale=Math.max(m,Math.hypot(x,y));
-  pilot.x=x/scale;pilot.y=-y/scale;
-  stick.firstElementChild.style.transform='translate('+pilot.x*m+'px,'+(-pilot.y*m)+'px)'
+  const dx=x/scale,dy=-y/scale;
+  if(dx===pilot.x&&dy===pilot.y&&pilot.radius===m)return;
+  pilot.x=dx;pilot.y=dy;pilot.radius=m;
+  // Only the knob's paint is batched. Physics always sees the latest coordinates.
+  if(!queued){queued=true;requestAnimationFrame(paint)}
  };
  stick.onpointerdown=e=>{if(pilot.id!==null)return;pilot.id=e.pointerId;stick.setPointerCapture(e.pointerId);control(e)};
  stick.onpointermove=control;
@@ -176,7 +207,10 @@ function setupTouch(){
   b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);pressed[k]=true};
   b.onlostpointercapture=b.onpointercancel=b.onpointerup=()=>pressed[k]=false
  }
- window.addEventListener('blur',clearStick);
+ const moved=()=>{pilot.bounds=null};
+ window.addEventListener('resize',moved);
+ window.visualViewport?.addEventListener('resize',moved);
+ window.visualViewport?.addEventListener('scroll',moved);
  document.body.classList.toggle('touch',matchMedia('(pointer:coarse)').matches);
  $('showTouch').onchange=e=>{clearStick();pressed={};document.body.classList.toggle('touch',e.target.checked)}
 }
@@ -203,13 +237,14 @@ function prepareHUD(){
  $('navigator').onclick=()=>{section=3;panel('places')};
  $('cruise').onclick=setCruise;
  $('showMap').onchange=e=>$('map').classList.toggle('gone',!e.target.checked);
+ $('autoRes').onchange=e=>setAutoResolution(e.target.checked);
  $('showFps').onchange=e=>{showStats=e.target.checked;statCount=0;statStart=performance.now();syncHUD()};
  $('touchGuide').onclick=()=>{$('settings').close();panel('about')};
  $('fullscreen').onclick=()=>{$('settings').close();toggleFull()};
  $('quiet').onclick=$('unhide').onclick=toggleQuiet;
  $('enableAudio').onchange=$('sound').onclick=()=>setAudio(!audioEnabled);
  window.addEventListener('keydown',e=>{
-  if(document.querySelector('dialog[open]')||e.target.matches?.('input,select,textarea')||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;
+  if(e.repeat||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.target.matches?.('input,select,textarea')||document.querySelector('dialog[open]'))return;
   switch(e.code){
    case 'KeyF':e.preventDefault();panel('places');break;
    case 'KeyG':setCruise();break;

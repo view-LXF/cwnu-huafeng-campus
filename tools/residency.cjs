@@ -1,0 +1,142 @@
+// Exhaustive verification of indexed geometry, foliage, quality and photo paths.
+const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
+const assert=require('node:assert/strict'),{openViewer}=require('./browser.cjs');
+
+async function checkGeometry(){
+ frozen=true;
+ const stream=campusReader(PACK);
+ await stream.grid();
+ const counts={positions:0,stored:0,bytesBefore:0,bytesAfter:0,meshes:0};
+ const groups=new Map(Object.keys(mat).map(k=>[mat[k],[]]));
+ const originals=new Map(groundMeshes.map(({mesh,base})=>[mesh,base]));
+ for(const o of scene.children)if(o.isMesh&&o.matrixAutoUpdate===false){
+  const group=groups.get(originals.get(o)||o.material);
+  if(group)group.push(o.geometry)
+ }
+ const omitted=omittedVergeTriangles;
+ for(const [k,n] of D.chunks){
+  const ar=await stream.positions(n),src=k==='sidewalk'?cleanAbutments(ar):ar;
+  const packed=src.length>=36000&&!campusFixedOrder.has(k)?campusSpatialSort(k,src,campusFineParts[k])[0]:src;
+  const normals=campusNormals(packed).array,list=groups.get(mat[k]);
+  let start=0;
+  while(start<packed.length){
+   const g=list.shift();
+   if(!g)throw Error('Missing spatial group for '+k);
+   const p=g.attributes.position.array,q=g.attributes.normal.array,idx=g.index?.array;
+   const length=idx?.length??p.length/3;
+   for(let i=0;i<length;i++){
+    const j=(idx?idx[i]:i)*3;
+    for(let a=0;a<3;a++,start++){
+     if(!Object.is(p[j+a],packed[start])||!Object.is(q[j+a],normals[start]))throw Error('Index mismatch '+k+' at '+start)
+    }
+   }
+   counts.meshes++;counts.positions+=length;counts.stored+=p.length/3;
+   counts.bytesBefore+=length*24;
+   counts.bytesAfter+=p.byteLength+q.byteLength+(idx?.byteLength??0)
+  }
+ }
+ await stream.finish();
+ omittedVergeTriangles=omitted;
+ for(const group of groups.values())if(group.length)throw Error('Unexpected surface groups');
+ if(counts.bytesAfter>=counts.bytesBefore)throw Error('No vertex savings');
+ return counts
+}
+
+function checkTrees(){
+ const N=groveRows.length;
+ let views=0,verified=0,hidden=0;
+ for(const q of [0,1,2]){
+  setQuality(q);
+  for(let j=0;j<shots.length;j++){
+   jump(j);camera.position.copy(pos);camera.rotation.set(pitch,yaw,0,'YXZ');
+   camera.updateMatrixWorld();treeRange();
+   const vp=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+   const fr=new T.Frustum().setFromProjectionMatrix(vp),center=new V();
+   let total=0;
+   for(const {levels,slots,leaf,tiers} of stands7){
+    const xyz=leaf.instanceMatrix.array,color=leaf.instanceColor.array;
+    let present=0;
+    for(let i=0;i<leaf.count;i++){
+     total++;
+     const level=levels[i];
+     if(level===4){
+      center.set(xyz[16*i+12],xyz[16*i+13]+4,xyz[16*i+14]);
+      if(q!==0||fr.containsPoint(center))throw Error('Visible tree was removed at view '+j);
+      hidden++;continue
+     }
+     const lot=tiers[level],index=slots[i],o=lot.leaf;
+     if(index>=o.count||lot.order[index]!==i||o.count!==lot.bark.count||lot.bark.instanceMatrix!==o.instanceMatrix)throw Error('Tree slot mismatch');
+     for(let k=0;k<16;k++)if(xyz[16*i+k]!==o.instanceMatrix.array[16*index+k])throw Error('Tree transform mismatch');
+     for(let k=0;k<3;k++)if(color[3*i+k]!==o.instanceColor.array[3*index+k])throw Error('Foliage colour mismatch');
+     verified++;present++
+    }
+    if(present!==tiers.reduce((s,l)=>s+l.leaf.count,0))throw Error('Duplicate tree')
+   }
+   if(total!==N)throw Error('Tree catalogue changed');
+   views++
+  }
+ }
+ return {views,trees:N,verified,hidden}
+}
+
+async function main(){
+ const file=process.argv[2]||'build/index.html',errors=[],requests=[];
+ const browser=await openViewer();
+ try{
+  const page=await browser.newPage({viewport:{width:1216,height:760},acceptDownloads:true});
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',e=>{if(e.type()==='error')errors.push(e.text().slice(0,500))});
+  page.on('request',r=>{if(/^https?:/.test(r.url()))requests.push(r.url())});
+  page.setDefaultTimeout(120000);
+  await page.context().setOffline(true);
+  await page.goto(pathToFileURL(path.resolve(file)).href,{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>window.ready||document.querySelector('#progress')?.textContent.includes('Chrome'));
+  assert(await page.evaluate(()=>window.ready),errors.join('\n')||'Offline startup failed');
+  const report={geometry:await page.evaluate(checkGeometry)};
+  console.log('Geometry',report.geometry);
+  report.vegetation=await page.evaluate(checkTrees);
+  console.log('Vegetation',report.vegetation);
+  // Feed a slow cadence into the actual scaler, then keep automatic draws
+  // paused while verifying photo resolution and the restored canvas.
+  report.sizes=await page.evaluate(()=>{
+   jump(5);setQuality(1);setAutoResolution(true);
+   const original=[fullWidth,fullHeight];
+   for(let i=0;i<230;i++)renderPace.tick(i*41);
+   frozen=false;resizeView();frame(0);
+   const reduced=[renderWidth,renderHeight];
+   return {original,reduced}
+  });
+  assert(report.sizes.reduced[0]<report.sizes.original[0]);
+  async function photo(large){
+   const waiting=page.waitForEvent('download');
+   await page.evaluate(v=>savePhoto(v),large);
+   const file=await waiting;
+   const bytes=fs.readFileSync(await file.path());
+   assert.equal(bytes.readUInt32BE(0),0x89504e47);
+   assert(bytes.length>50000);
+   await page.waitForFunction(()=>!savingPhoto);
+   return [bytes.readUInt32BE(16),bytes.readUInt32BE(20)]
+  }
+  report.photo=await photo(false);
+  assert.deepEqual(report.photo,report.sizes.original);
+  assert.deepEqual(await page.evaluate(()=>[renderWidth,renderHeight]),report.sizes.reduced);
+  await page.evaluate(()=>setStudio(true));
+  report.studio=await photo(true);
+  assert.deepEqual(report.studio,[2560,1600]);
+  await page.evaluate(()=>{setStudio(false);$('autoRes').click()});
+  assert.deepEqual(await page.evaluate(()=>[renderWidth,renderHeight,autoResolution]),[...report.sizes.original,false]);
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>renderWidth===390&&renderHeight===844);
+  assert(await page.evaluate(()=>{
+   setQuality(0);setAutoResolution(true);
+   for(let i=0;i<200;i++)renderPace.tick(i*46);
+   resizeView();
+   return renderWidth>=Math.min(fullWidth,360)-1&&renderer.getContext().getError()===0
+  }));
+  assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
+  fs.mkdirSync('tests',{recursive:true});
+  fs.writeFileSync('tests/residency.json',JSON.stringify(report,null,2)+'\n');
+  console.log('Restored canvas, photos, mobile floor and offline WebGL OK',report.sizes,report.photo,report.studio)
+ }finally{await browser.close()}
+}
+main().catch(e=>{console.error(e);process.exitCode=1});

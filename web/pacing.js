@@ -1,0 +1,98 @@
+// Pick a conservative first frame for mobile and integrated adapters.
+// Device information stays in the current tab. No strings are persisted.
+let autoResolution=true,compactGPU=false,adapterLabel='';
+function pickAdapter(){
+ const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
+ const name=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'';
+ compactGPU=/(?:Intel.*(?:UHD|HD Graphics|Iris)|AMD Radeon\(TM\) Graphics|Adreno|Mali|PowerVR|SwiftShader|llvmpipe)/i.test(name);
+ adapterLabel=/NVIDIA/i.test(name)?'NVIDIA':/Intel/i.test(name)?'Intel':/Radeon/i.test(name)?'Radeon':'';
+ if(/SwiftShader|llvmpipe/i.test(name))adapterLabel='软件渲染'
+}
+function setAutoResolution(on){
+ autoResolution=on;renderPace.reset();resizeView();syncHUD()
+}
+/* One rAF timestamp per rendered frame. No per-frame timers, arrays or GPU readbacks. */
+function createRenderPace(){
+ const steps=[1,.85,.72,.60,.50];
+ let level=0,last=-1,warm=0,elapsed=0,count=0,worst=0,slow=0,clear=0,dragHold=0;
+ let recover=0,learn=0,gap=false;
+ function empty(){elapsed=count=worst=0}
+ function pause(ms=650){
+  last=-1;warm=ms;slow=clear=dragHold=0;gap=false;empty()
+ }
+ function reset(){level=compactGPU&&quality===0?2:0;recover=learn=0;pause(1050)}
+ function scene(){recover=learn=0;pause(380)}
+ function tick(t,dragging=false){
+  const dt=t-last,start=last<0;last=t;
+  if(start||dt<=0)return false;
+  // Ignore an isolated suspension. Keep adapting on devices that are consistently this slow.
+  if(dt>300&&!gap){pause(450);last=t;gap=true;return false}
+  gap=dt>300;
+  if(warm>0){warm-=Math.min(dt,180);return false}
+  const ms=Math.min(dt,90);
+  dragHold=dragging?1400:Math.max(0,dragHold-ms);
+  elapsed+=ms;count++;worst=Math.max(worst,ms);
+  if(elapsed<460||count<6)return false;
+  // Limit the influence of a lone stall. A 90/144 Hz display can legitimately alternate long and short intervals.
+  const span=elapsed,cost=(elapsed-Math.max(0,worst-25))/count;
+  empty();
+  slow=cost>17.4?slow+1:0;
+  if(slow&&level<steps.length-1&&(slow>=2||cost>=21.5)){
+   level=Math.min(steps.length-1,level+(cost>=36?2:1));
+   recover=Infinity;learn=3;pause(410);return true
+  }
+  // A steady 60 Hz cap is not evidence of spare GPU capacity. Learn the new cadence once.
+  // Reopen promotion after a scene change or a genuine improvement, never while dragging.
+  if(learn){if(!slow){learn--;recover=Math.min(recover,cost*.83)}return false}
+  // A burst can end before the learning windows. If those windows are
+  // already at the display limit (e.g. 144 Hz), a further 17% speedup
+  // may be impossible. Accept sustained sub-10 ms frames as headroom.
+  const faster=!recover||cost<recover;
+  clear=level&&!dragHold&&cost<16.96&&(faster||cost<10)?clear+span:0;
+  if(clear>=(!faster?10000:cost<12.75?6000:11200)){
+   level--;recover=0;pause(450);return true
+  }
+  return false
+ }
+ reset();
+ return {tick,pause,reset,scene,get scale(){return steps[level]}}
+}
+const renderPace=createRenderPace(),paceDialogs=document.querySelectorAll('dialog');
+let fullWidth=0,fullHeight=0,sizedFX=null,resizeAt=0,paceMode,paceShot,paceMood,pacePlay;
+function setFrameSize(w,h,ratio=1){
+ const width=Math.max(1,Math.floor(w*ratio)),height=Math.max(1,Math.floor(h*ratio));
+ const changed=width!==renderWidth||height!==renderHeight;
+ if(changed){
+  // Three's setPixelRatio calls setSize internally. Change the buffer only once.
+  if(w*ratio<1||h*ratio<1)renderer.setDrawingBufferSize(width,height,1);
+  else renderer.setDrawingBufferSize(w,h,ratio);
+  renderWidth=renderer.domElement.width;renderHeight=renderer.domElement.height
+ }
+ if(changed||filmFX!==sizedFX){filmFX?.resize(renderWidth,renderHeight);sizedFX=filmFX}
+}
+function resizeView(){
+ resizeAt=0;
+ const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
+ camera.aspect=w/h;camera.updateProjectionMatrix();
+ const ratio=Math.min([.86,1.1,1.6][quality],devicePixelRatio*(quality===2?1.17:1),Math.sqrt([1320000,2332800,4608000][quality]/(w*h)));
+ fullWidth=Math.max(1,Math.floor(w*ratio));fullHeight=Math.max(1,Math.floor(h*ratio));
+ // On a phone, never shrink the shorter side below 360 backing pixels.
+ const minimum=Math.min(1,360/Math.min(fullWidth,fullHeight));
+ const factor=studioOpen||frozen||!autoResolution?1:Math.max(minimum,renderPace.scale);
+ setFrameSize(w,h,ratio*factor)
+}
+function deferViewResize(){resizeAt=performance.now()+160}
+function resumePace(){renderPace.pause()}
+function paceFrame(t){
+ if(resizeAt){
+  if(t<resizeAt)return;
+  resizeView();renderPace.scene()
+ }
+ if(!autoResolution||studioOpen||savingPhoto||shotInProgress)return;
+ for(let i=0;i<paceDialogs.length;i++)if(paceDialogs[i].open){resumePace();return}
+ if(mode!==paceMode||idx!==paceShot||tod!==paceMood||playing!==pacePlay){
+  if(paceMode!==undefined)renderPace.scene();
+  paceMode=mode;paceShot=idx;paceMood=tod;pacePlay=playing
+ }
+ if(renderPace.tick(t,!!drag))resizeView()
+}
