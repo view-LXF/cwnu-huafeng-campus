@@ -1,54 +1,106 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>华凤漫游 XIII · 西华师范大学</title>
-<style>
-*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#142324;color:#fff;font:14px "Microsoft YaHei",sans-serif}canvas#world{width:100%;height:100%;display:block;touch-action:none;cursor:grab;position:fixed;inset:0}#world:active{cursor:grabbing}#ui{position:fixed;inset:0;pointer-events:none;background:linear-gradient(180deg,#101d245c,transparent 21%,transparent 69%,#0b161bec);text-shadow:0 1px 7px #10202477}button,select,dialog,#map{pointer-events:auto}button,select{font:inherit;color:white;padding:10px 15px;border:1px solid #ffffff45;border-radius:30px;background:#19272987;cursor:pointer;backdrop-filter:blur(13px);outline-offset:4px}select{max-width:175px}optgroup,option{color:#132226;background:white}button:hover,select:hover{background:#485756ba}button.on{background:#f3f0e3;color:#182d27;border-color:transparent}header,footer{position:absolute;display:flex;justify-content:space-between;align-items:center;left:3.7vw;right:3.7vw;gap:18px}header{top:4vh}footer{bottom:5.5vh;align-items:end}#brand{font-size:18px;letter-spacing:.14em;font-weight:bold}small,.num{font:11px Arial;letter-spacing:.21em;color:#f7edcd}small{display:block;margin-top:6px}nav,.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}h1{font:500 clamp(26px,3.6vw,59px) 'STSong','SimSun',serif;letter-spacing:.1em;margin:10px 0 19px}#note{font-size:12px;letter-spacing:.07em;opacity:.79;margin-top:16px}#map{cursor:crosshair;width:173px;height:173px;border:1px solid #ffffff54;border-radius:50%;background:#1e3238a1;backdrop-filter:blur(12px)}#credit{position:absolute;bottom:1.25vh;right:3.7vw;opacity:.73;font-size:10px}dialog{color:#253735;border:0;padding:28px 32px;max-width:min(90vw,510px);background:#f6f5ef;border-radius:16px;line-height:1.9}dialog::backdrop{background:#06141bb5}dialog button{color:white;background:#233a37;float:right}dialog a{color:#246657}h2{font-size:22px;font-weight:500}#load{position:fixed;inset:0;background:#132626;display:grid;place-content:center;z-index:4;font-size:18px;letter-spacing:4px}#load span{font-size:12px;opacity:.7;letter-spacing:1px;margin-top:20px}#badge{position:absolute;right:3.7vw;top:46%;padding:12px;line-height:2;text-align:right;font:13px monospace}.gone{display:none!important}
-@media(max-width:850px){header{flex-direction:column;align-items:start;top:3vh}button,select{font-size:12px;padding:8px 10px}#map{width:112px;height:112px}footer{bottom:5vh}#note{max-width:60vw;font-size:10px}#brand{font-size:15px}#badge{display:none}}@media(max-height:550px){#map,#note,small{display:none}h1{font-size:26px;margin:5px 0 10px}header{flex-direction:row}}
-</style><!--
-The MIT License
-
-Copyright © 2010-2023 three.js authors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-Contains modified Copernicus DEM data. OSM data © OpenStreetMap contributors, ODbL 1.0.
---></head><body>
-<canvas id="world"></canvas>
-<div id="load">华凤漫游 XIII<span id="progress">正在载入西河与西山片区…</span></div>
+<!-- LICENSE -->
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e2229"><title>华凤漫游 · 西华师范大学</title>
+<style>/* hud */</style>
+</head><body>
+<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true"><defs>
+<symbol id="i-emblem" viewBox="0 0 56 44"><path d="M3 39h50M10 33V13m36 20V13M6 10l16 2m12 0 16-2M16 18v14m24-14v14M22 19v14m12-14v14M28 20v13" stroke-width="2.5" stroke-linecap="square"/><circle cx="28" cy="10" r="6.7" stroke="none" fill="#ffb565"/><path d="M4 35h48"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.2" cy="10.2" r="6.8"/><path d="m16 16 5 5"/></symbol>
+<symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 7h3.8l1.8-3h5l1.8 3H20q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+<symbol id="i-lens" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><circle cx="12" cy="12" r="3.3"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.4"/><path d="M12 1.6v2.7m0 15.4v2.7M1.6 12h2.7m15.4 0h2.7M4.65 4.65l1.9 1.9m10.9 10.9 1.9 1.9m-14.7 0 1.9-1.9m10.9-10.9 1.9-1.9"/></symbol>
+<symbol id="i-rain" viewBox="0 0 24 24"><path d="M5 14a4 4 0 0 1 1-8 6 6 0 0 1 11 2 3.2 3.2 0 0 1 2 6H5Zm3 3-1 2m6-2-2 4m7-4-1 2"/></symbol>
+<symbol id="i-horizon" viewBox="0 0 24 24"><path d="M7 15a5 5 0 0 1 10 0M3 15h18M6 19h12M12 4v2M4 7l2 2m12 0 2-2"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 1 1 10 3a9 9 0 0 0 10 12Z"/><path d="M16 3v5m-2.5-2.5h5"/></symbol>
+<symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Zm13-1q4 4 0 8m3-11q7 7 0 14"/></symbol>
+<symbol id="i-off" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Zm13 1 5 5m0-5-5 5"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M4 4v6h6m-6 0a8.4 8.4 0 1 1 .9 6"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="i-drive" viewBox="0 0 24 24"><path d="M3 17v-5l2-2 2-5h10l2 5 2 2v5H3Zm2-7h14M6 14h2m8 0h2M5 18v2m14-2v2"/></symbol>
+<symbol id="i-walk" viewBox="0 0 24 24"><circle cx="14" cy="4" r="1.7"/><path d="m6 13 1-4 5-1 3 4 4 1M12 8l-2 6 5 3 1 5m-5-8-3 5-4 2"/></symbol>
+<symbol id="i-fly" viewBox="0 0 24 24"><path d="M3 10 21 3l-7 18-3-8-8-3Zm8 3 10-10"/></symbol>
+<symbol id="i-film" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.5"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.95 2.95 0 0 1 5.85.3c0 2.8-3.05 2.2-3.05 4.7m0 3v.1"/></symbol>
+<symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /><path stroke-width="4" d="M9 5v2m6 4v2m-5 4v2"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2V5Zm6-2v16m6-14v16"/></symbol>
+<symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 22S4 14 4 10a8 8 0 0 1 16 0c0 4-8 12-8 12Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+</defs></svg>
+<canvas id="world" aria-label="华凤校区三维漫游"></canvas>
+<div id="load"><svg class="sig"><use href="#i-emblem"/></svg><strong>华凤漫游</strong><div class="line"></div><span id="progress" role="status">正在载入校园…</span></div>
 <div id="ui">
-<header><div id="brand">西华师范大学 · 华凤校区<small>CHINA WEST NORMAL UNIVERSITY</small></div>
-<nav><select id="dest" aria-label="选择地点"></select><button id="time">晴昼</button><button id="pic">取景</button><button id="help">说明</button></nav></header>
-<div id="badge"></div>
-<footer><div><div class="num" id="chapter"></div><h1 id="title"></h1>
-<div class="controls"><button id="film">▶ 电影巡游</button><button id="fly" class="on">飞行</button><button id="walk">步行</button><button id="drive">驾车</button><button id="back">复位</button></div>
-<div id="note">拖动环视 · WASD 移动 · Q / E 升降 · Shift 加速 · H 隐藏界面</div></div>
-<canvas id="map" width="440" height="440" title="点击地图前往该位置"></canvas></footer>
-<div id="credit">近年公开资料重建 · 细部估算　© OpenStreetMap contributors</div></div>
-<dialog id="about"><button onclick="this.parentNode.close()">返回</button><h2>探索华凤</h2>
-<p>鼠标拖动环视，滚轮调焦。WASD 或方向键移动，Q 下降，E 上升，按住 Shift 加速。驾车时用 W / S 前进与倒车，A / D 转向，空格刹车。M 切换地图，H 隐藏界面，Esc 回到飞行。点击地图可直接飞到目标上空。</p>
-<p>选择地点后切换步行或驾车，可从附近的预设位置出发。取景会保存当前画面的 PNG 文件。电影巡游自动切换镜头，按任意方向键即可接管。</p>
-<p>本作只覆盖华凤校区西河、西山两片。依据 2024–2026 年公开资料及 <a href="https://www.openstreetmap.org/relation/19478636" target="_blank">OSM 校区关系</a>，采用米制比例。层高、部分立面、植被、坡度和校外天际线有估算。更多楼宇按地图名称定位，个别名称可能已变更。适合外景漫游，未做室内及测绘级校准。</p>
-<p><a href="https://www.cwnu.edu.cn/mlsd/xyqj.htm" target="_blank">学校全景入口</a>　<a href="https://www.openstreetmap.org/copyright" target="_blank">OSM / ODbL</a></p><p>天空与材质采用 <a href="https://polyhaven.com/" target="_blank">Poly Haven</a> CC0 素材，光照为模拟效果。</p></dialog>
+ <header><div id="brand"><svg class="sig"><use href="#i-emblem"/></svg><div>华凤漫游<small>西华师范大学</small></div></div>
+ <nav aria-label="场景设置">
+  <select id="dest" aria-label="选择地点" hidden></select>
+  <button id="find" title="选择地点或路线（F）"><svg><use href="#i-search"/></svg><b>探索校园</b><kbd>F</kbd></button>
+  <div class="bar">
+   <button id="time" title="光线与天气（T）">晴昼</button>
+   <button id="sound" title="开启声音" aria-label="声音"><svg><use href="#i-off"/></svg></button>
+   <button id="pic" title="保存照片（P）" aria-label="保存照片"><svg><use href="#i-cam"/></svg></button>
+   <button id="prefs" title="画质与设置" aria-label="设置"><svg><use href="#i-tune"/></svg></button>
+   <button id="help" title="操作说明（?）" aria-label="操作说明"><svg><use href="#i-help"/></svg></button>
+  </div>
+ </nav></header>
+ <div id="guidance" hidden><svg id="direction" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V3M4 11l8-8 8 8"/></svg><span id="nextTurn"></span><button id="cruise" title="切换自动巡航（G）">巡航</button></div>
+ <footer><section id="station"><div id="chapter"></div><h1 id="title"></h1>
+ <div class="controls"><div class="bar" id="movement">
+ <button id="fly"><svg><use href="#i-fly"/></svg>飞行</button><button id="walk"><svg><use href="#i-walk"/></svg>步行</button><button id="drive"><svg><use href="#i-drive"/></svg>驾车</button>
+ </div><button id="film">电影巡游</button>
+ <button id="back" title="回到起点（R）" aria-label="复位"><svg><use href="#i-back"/></svg></button></div>
+ <div id="note"></div></section>
+ <aside id="instruments"><div id="readouts"><div id="gear"><span id="shift">D</span><strong id="speed">0</strong> km/h<div id="meter"><i></i></div></div>
+ <div id="carControls"><button id="navigator" aria-label="选择自驾路线" title="自驾路线（N）"><svg><use href="#i-map"/></svg></button><button id="rig" aria-label="切换驾驶视角" title="驾驶视角（C）"><svg><use href="#i-lens"/></svg></button><button id="paint" aria-label="切换车漆" title="车漆（V）"><i></i></button><button id="peek" aria-label="按住向后看" title="按住向后看（B）">回看</button></div>
+ <div id="badge"></div></div><canvas id="map" width="440" height="440" title="点击地图飞到此处（M 隐藏地图）" aria-label="校园地图"></canvas></aside>
+ </footer>
+ <div id="credit">© OpenStreetMap contributors<span> · 校园外景模拟</span></div>
+ <div id="touch"><div id="stick" aria-label="移动摇杆"><i></i></div><div id="pedals"><button id="ascend" aria-label="升高">↑</button><button id="descend" aria-label="降低">↓</button><button id="brake">刹车</button></div></div>
+ <button id="quiet" title="隐藏界面（H）" aria-label="隐藏界面"><svg><use href="#i-full"/></svg></button>
+</div>
+<button id="unhide" hidden>显示界面</button>
+<section id="studio" hidden aria-label="摄影模式">
+ <div id="guides" hidden></div>
+ <div id="photoHead"><button id="exitStudio" title="返回漫游（Esc）"><svg><use href="#i-close"/></svg>返回</button><strong>摄影模式</strong><button id="gridBtn" aria-pressed="false">构图线</button></div>
+ <div id="photoDock">
+  <label><span>曝光 <output id="evValue">0 EV</output></span><input type="range" id="ev" min="-20" max="20" step="1" value="0"></label>
+  <label><span>焦点 <output id="focusValue">自动</output></span><input type="range" id="focusRange" min="0" max="100" step="1" value="0"></label>
+  <label><span>景深虚化 <output id="irisValue">0%</output></span><input type="range" id="iris" min="0" max="100" value="0"></label>
+  <button id="saveStudio" title="保存无界面照片（P）"><svg><use href="#i-cam"/></svg><span>保存照片<small id="sizeHint"></small></span></button>
+ </div>
+</section>
+<div id="toast" role="status"></div>
+<dialog id="places"><div class="head"><h2>探索校园</h2><button class="close" aria-label="关闭"></button></div>
+<label id="queryBox"><svg><use href="#i-search"/></svg><input id="query" type="search" autocomplete="off" placeholder="搜索地点、路名、机位或编号" aria-label="搜索校园"></label>
+<div id="tabs" class="tabs"></div><div id="results"></div></dialog>
+<dialog id="weather"><div class="head"><h2>光线与天气</h2><button class="close" aria-label="关闭"></button></div><div id="weatherOptions"></div></dialog>
+<dialog id="settings"><div class="head"><h2>漫游设置</h2><button class="close" aria-label="关闭"></button></div>
+<h3>画面质量</h3><div class="tabs" id="levels"></div><p id="spec"></p>
+<label class="switch">环境音与行车声<input type="checkbox" id="enableAudio"></label>
+<label class="switch">显示地图<input type="checkbox" checked id="showMap"></label>
+<label class="switch">显示触屏控制<input type="checkbox" id="showTouch"></label>
+<label class="switch">显示帧率<input type="checkbox" id="showFps"></label>
+<button id="touchGuide">操作说明</button><button id="studioBtn">摄影模式　O</button><button id="fullscreen">切换全屏</button></dialog>
+<dialog id="about"><div class="head"><h2>漫游指南</h2><button class="close" aria-label="关闭"></button></div>
+<p>「探索校园」的精选照片可以一键切换地点、镜头和天气。也可按机位、楼宇、路线和道路选择。点击右下角地图可直接飞到目标上空。拖动场景环视，滚轮调焦，按方向键可以接管自动镜头。</p>
+<dl><dt>W A S D</dt><dd>移动或控制汽车，方向键同样有效</dd><dt>Q / E</dt><dd>下降、上升，按住 Shift 加速移动</dd><dt>空格</dt><dd>刹车。驾驶中可拖动环绕车身</dd><dt>C / V</dt><dd>切换驾驶视角、车漆</dd><dt>F / T / P</dt><dd>选择地点、切换天气、保存照片</dd><dt>M / H</dt><dd>切换地图与界面</dd><dt>R / Esc</dt><dd>回到起点、退出当前模式</dd></dl>
+<p>按 N 进入「路线」。选择自驾后可跟着金色箭头行驶，按 G 或点「巡航」自动开车，转向或刹车即可接管。按住键盘 B 或触屏「回看」可向车后看，松开恢复。电影巡游和沿路漫游会自动移动。</p>
+<p>按 O 调节曝光、焦点和景深，拖动画面构图。摄影模式下按 P 可保存长边至少 2560 像素的照片。触屏设备可在设置中打开摄影模式和摇杆。</p>
+<details id="handGuide"><summary>标准手柄 · 按 A 接入驾驶</summary>
+<p>按右侧四键中最下方的 A 键进入驾驶，松开扳机并让摇杆回中。以下按 Xbox 键位标注，其他标准手柄按相同位置操作。</p>
+<dl><dt>左 / 右摇杆</dt><dd>转向 / 环视，按住左摇杆回看，按下右摇杆回正</dd><dt>RT / LT</dt><dd>油门 / 制动，停稳后松开再按反向扳机可换向</dd><dt>X / Y</dt><dd>急刹 / 切换镜头</dd><dt>LB / RB</dt><dd>上一条 / 下一条自驾路线</dd><dt>A / B</dt><dd>巡航开关 / 退出驾驶或关闭面板</dd><dt>十字键</dt><dd>上切天气，下换车漆，左切界面，右切地图</dd><dt>视图 / 菜单</dt><dd>回到起点 / 查看手柄指南</dd></dl>
+<p>失焦或断开手柄会停车。返回时请先松开按键、扳机并回中摇杆。浏览器未识别手柄时可继续用键盘和触屏。</p></details>
+<details><summary>数据来源与精度</summary>
+<p>西河、西山两个片区按公开资料和地图重建。部分楼层、立面、植被、通行位置及校外远景为估算。模型主要呈现室外，不能用于实地导航或测绘。</p>
+<p><a href="https://www.cwnu.edu.cn/mlsd/xyqj.htm" target="_blank" rel="noopener">校方全景</a>　<a href="https://www.openstreetmap.org/relation/19478636" target="_blank" rel="noopener">OSM 校区</a>　<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">ODbL</a></p>
+<p>原作 yulia02221《华凤漫游 XIII》 · Three.js · Copernicus DEM · CC0 天空和材质来自 <a href="https://polyhaven.com/" target="_blank" rel="noopener">Poly Haven</a> 与 <a href="https://ambientcg.com/view?id=PavingStones131" target="_blank" rel="noopener">ambientCG</a>。个人外景模拟，非校方发布。</p></details></dialog>
+<div id="fps" hidden></div>
 <script>
 {{THREE}}
 </script><script>
 {{CAMPUS}}
 </script><script>
 {{VIEWER}}
-</script>
-</body></html>
+</script></body></html>

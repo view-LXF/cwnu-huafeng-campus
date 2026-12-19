@@ -1,0 +1,174 @@
+// Linear HDR, screen-space contact shading, multi-scale optical bloom,
+// a soft highlight shoulder and a final single display conversion.
+const qualityNames=['流畅','均衡','精细'];
+const optics={value:new T.Vector3(0,0,0)};
+let quality=1,filmFX=null,renderWidth=0,renderHeight=0;
+function setQuality(n){
+ quality=clamp(n,0,2);
+ const high=quality===2,low=quality===0;
+ if(filmFX){filmFX.dispose();filmFX=null}
+ const view=renderer.getContext(),max=renderer.capabilities.maxTextureSize;
+ const size=Math.min(max,high?4096:low?1536:3072);
+ if(size!==sun.shadow.mapSize.x){
+  sun.shadow.mapSize.set(size,size);sun.shadow.map?.dispose();sun.shadow.map=null
+ }
+ wetTarget.setSize(high?1088:704,high?612:396);wetHistory.mood=-1;lastShadow.x=1e6;lastLake=-1;lastGymLight7=-1;
+ surfaceBuffer.setSize(high?1728:low?640:1152,high?972:low?360:648);
+ gymRT7.setSize(high?1024:low?448:768,high?576:low?252:432);
+ if(!low&&renderer.capabilities.isWebGL2&&view.getExtension('EXT_color_buffer_float'))filmFX=createFilm(high);
+ resizeView();
+ if(typeof syncHUD==='function')syncHUD()
+}
+function resizeView(){
+ const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
+ camera.aspect=w/h;camera.updateProjectionMatrix();
+ const ratio=Math.min([.86,1.1,1.6][quality],devicePixelRatio*(quality===2?1.17:1),Math.sqrt([1320000,2332800,4608000][quality]/(w*h)));
+ renderer.setPixelRatio(ratio);renderer.setSize(w,h,false);
+ renderWidth=renderer.domElement.width;renderHeight=renderer.domElement.height;
+ filmFX?.resize(renderWidth,renderHeight)
+}
+function createFilm(high){
+ const sc=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,0,1);
+ const tri=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
+ const fs=new T.Mesh(tri,null);fs.frustumCulled=false;sc.add(fs);
+ const gl=renderer.getContext();
+ const rt=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,depthBuffer:true,minFilter:T.LinearFilter,magFilter:T.LinearFilter});
+ const counts=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA16F,gl.SAMPLES);
+ rt.samples=Array.from(counts||[]).filter(v=>v<=4).sort((a,b)=>b-a)[0]||0;
+ rt.depthTexture=new T.DepthTexture(1,1,T.UnsignedIntType);
+ const buf=()=>new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,depthBuffer:false,minFilter:T.LinearFilter,magFilter:T.LinearFilter});
+ const near=buf(),far=buf(),wide=buf();
+ const vert=`varying vec2 uv0;void main(){uv0=.5+.5*position.xy;gl_Position=vec4(position.xy,0.,1.);}`;
+ function shader(uniforms,frag){return new T.ShaderMaterial({uniforms,vertexShader:vert,fragmentShader:'varying vec2 uv0;\n'+frag,depthTest:false,depthWrite:false,toneMapped:false})}
+ const blur=shader({img:{value:null},stepUV:{value:new T.Vector2()},knee:{value:0}},`
+ uniform sampler2D img;uniform vec2 stepUV;uniform float knee;
+ vec3 tap(vec2 offset){
+  vec3 c=clamp(texture2D(img,uv0+stepUV*offset).rgb,0.,7.);
+  float l=dot(c,vec3(.2126,.7152,.0722));
+  return c*mix(1.,smoothstep(.62,2.05,l),knee);
+ }
+ void main(){
+  vec3 c=4.*tap(vec2(0.));
+  c+=tap(vec2(1.,1.))+tap(vec2(-1.,1.))+tap(vec2(1.,-1.))+tap(vec2(-1.,-1.));
+  c+=tap(vec2(1.5,0.))+tap(vec2(-1.5,0.))+tap(vec2(0.,1.5))+tap(vec2(0.,-1.5));
+  gl_FragColor=vec4(c/12.,1.);
+ }`);
+ const combine=shader({optics,hdr:{value:rt.texture},dep:{value:rt.depthTexture},bNear:{value:near.texture},bWide:{value:wide.texture},px:{value:new T.Vector2()},lens:{value:new T.Vector4()},weather:weatherUniform,exposure:{value:1},sunUV:{value:new T.Vector3()}},`
+ uniform sampler2D hdr,dep,bNear,bWide;
+ uniform vec2 px;uniform vec4 lens,weather;uniform float exposure;uniform vec3 sunUV;
+ uniform vec3 optics;
+ const vec3 luma=vec3(.2126,.7152,.0722);
+ float depthAt(vec2 p){
+  float d=textureLod(dep,p,0.).r;
+  return lens.x/(1.-d*(1.-lens.x/lens.y));
+ }
+ vec3 viewP(vec2 uv){return vec3((uv*2.-1.)*lens.zw,1.)*depthAt(uv);}
+ float interleave(vec2 p){return fract(52.982*.99998*fract(dot(p,vec2(.06711056,.00583715))));}
+ float obscurance(vec2 uv,float seed){
+  vec3 o=viewP(uv);
+  if(o.z>415.)return 1.;
+  vec3 l=o-viewP(uv-vec2(px.x,0)),r=viewP(uv+vec2(px.x,0))-o;
+  vec3 d=o-viewP(uv-vec2(0,px.y)),u=viewP(uv+vec2(0,px.y))-o;
+  vec3 n=normalize(cross(abs(u.z)<abs(d.z)?u:d,abs(l.z)<abs(r.z)?l:r));
+  float radius=min(3.7,.63+o.z*.023),sum=0.;
+  float size=clamp(radius/(2.*px.y*o.z*lens.w),3.,49.);
+  float a=6.283185*seed;
+  vec2 v=vec2(cos(a),sin(a));
+  const int samples=${high?16:9};
+  for(int i=0;i<samples;i++){
+   float f=(float(i)+.65)/float(samples);
+   vec2 offset=round(v*(1.+size*f*f))*px;
+   vec3 dif=viewP(uv+offset)-o;
+   float len2=dot(dif,dif)+.00002;
+   float att=max(0.,1.-len2/(radius*radius));
+   sum+=max(0.,dot(dif,n)*inversesqrt(len2)-.105)*att;
+   v=mat2(-.73737,.67549,-.67549,-.73737)*v;
+  }
+  return 1.-min(.51,sum*(1.75/float(samples)))*(1.-smoothstep(120.,415.,o.z));
+ }
+ vec3 defocus(vec3 base,float seed){
+  if(optics.y<=.001)return base;
+  float focusAt=optics.x>0.?optics.x:depthAt(vec2(.5));
+  float z=depthAt(uv0),zone=max(.18,focusAt*optics.z);
+  float delta=max(0.,abs(z-focusAt)-zone);
+  float radius=min(1.,delta/max(.4,z))*optics.y*.016;
+  if(radius<px.y*.47)return base;
+  vec2 dir=vec2(cos(seed*6.283185),sin(seed*6.283185));
+  vec3 acc=base;float sum=1.;
+  for(int i=0;i<36;i++){
+   vec2 q=uv0+dir*vec2(px.x/px.y,1.)*radius*sqrt((float(i)+.5)/36.);
+   float alt=depthAt(q);
+   // A sharp nearer subject must not bleed into a distant highlight.
+   float w=z>focusAt? smoothstep(focusAt+zone*.35,focusAt+zone,alt) : 1.;
+   vec3 color=textureLod(hdr,q,0.).rgb;
+   w*=1.+min(1.55,dot(color,luma)*.4);
+   acc+=color*w;sum+=w;
+   dir=mat2(-.73737,.67549,-.67549,-.73737)*dir;
+  }
+  return mix(base,acc/sum,smoothstep(px.y*.47,px.y*1.46,radius));
+ }
+ vec3 roll(vec3 x){
+  x=max(vec3(.0),x);
+  vec3 a=x*(2.21*x+.117);
+  vec3 b=x*(2.12*x+.657)+.191;
+  return a/b;
+ }
+ vec3 lightShaft(vec2 uv){
+  if(sunUV.z<.5)return vec3(0.);
+  vec2 v=sunUV.xy-uv;
+  float r=length(v*vec2(lens.z/lens.w,1.));
+  if(r>.72)return vec3(0.);
+  float visible=0.;
+  for(int j=-2;j<=2;j++){
+    vec2 dv=vec2(float(j)*.0022,float(j*j)*.0011);
+    visible+=step(.99988,textureLod(dep,sunUV.xy+dv,0.).r);
+  }
+  float glow=.18*exp(-r*6.)+.75*exp(-r*38.);
+  float streak=.044*exp(-abs(v.y)*149.-abs(v.x)*5.);
+  return vec3(1.,.658,.318)*(glow+streak)*visible*.2;
+ }
+ void main(){
+  float seed=interleave(gl_FragCoord.xy);
+  vec3 base=texture2D(hdr,uv0).rgb;
+  vec3 adj=(texture2D(hdr,uv0+vec2(px.x,0)).rgb+texture2D(hdr,uv0-vec2(px.x,0)).rgb+texture2D(hdr,uv0+vec2(0,px.y)).rgb+texture2D(hdr,uv0-vec2(0,px.y)).rgb)*.25;
+  vec3 c=mix(base,adj,${high?'.052':'.117'});
+  c=defocus(c,seed);
+  float contact=obscurance(uv0,seed);
+  c*=vec3(contact,contact*.994+.006,.935*contact+.065);
+  vec3 bloom=texture2D(bNear,uv0).rgb*.34+texture2D(bWide,uv0).rgb*.66;
+  c+=bloom*(.076+.215*weather.y)+lightShaft(uv0);
+  vec2 v=uv0-.5;
+  c*=exposure*(1.048-.519*dot(v,v));
+  c=roll(c);
+  float y=dot(c,luma);
+  vec3 low=vec3(.006,.016,.023)*pow(max(1.-y,0.),3.);
+  c=mix(vec3(y),c,1.065-.14*weather.z)+low;
+  c=mix(c,vec3(y),smoothstep(.72,1.,y)*.23);
+  c=(c-.18)*1.045+.18;
+  gl_FragColor=vec4(clamp(c,0.,1.),1.);
+  #include <colorspace_fragment>
+  gl_FragColor.rgb+=(seed-.5)*.0035;
+ }`);
+ function draw(m,target){fs.material=m;renderer.setRenderTarget(target);renderer.render(sc,cam)}
+ function blurTo(src,dst,f){
+  blur.uniforms.img.value=src.texture;blur.uniforms.knee.value=src===rt?1:0;
+  blur.uniforms.stepUV.value.set(f/src.width,f/src.height);draw(blur,dst)
+ }
+ const viewSun=new V();
+ return {
+  resize(w,h){
+   rt.setSize(w,h);near.setSize(Math.ceil(w/3),Math.ceil(h/3));far.setSize(Math.ceil(w/8),Math.ceil(h/8));wide.setSize(Math.ceil(w/16),Math.ceil(h/16));
+   combine.uniforms.px.value.set(1/w,1/h);
+  },
+  draw(){
+   renderer.setRenderTarget(rt);renderer.render(scene,camera);
+   blurTo(rt,near,1.35);blurTo(near,far,1.62);blurTo(far,wide,1.84);
+   const u=combine.uniforms,t=Math.tan(camera.fov*Math.PI/360);
+   u.lens.value.set(camera.near,camera.far,t*camera.aspect,t);u.exposure.value=renderer.toneMappingExposure;
+   viewSun.copy(day10.value).multiplyScalar(3900).add(camera.position).project(camera);
+   u.sunUV.value.set(.5+.5*viewSun.x,.5+.5*viewSun.y,(tod!==2&&tod!==3&&viewSun.z<1&&Math.abs(viewSun.x)<1&&Math.abs(viewSun.y)<1)?1:0);
+   draw(combine,null)
+  },
+  dispose(){for(let r of [near,far,wide,rt,blur,combine,tri])r.dispose()}
+ }
+}

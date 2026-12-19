@@ -10,7 +10,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
-PHOTOS = ("day", "evening", "grass", "road", "roof", "wall", "stone")
+PHOTOS = ("day", "evening", "grass", "road", "roof", "wall", "stone", "roadN", "bark", "barkN", "pavers", "paversN", "rainSky", "sunset")
 MAPS = {"bank": ("L", (384, 512)), "crown": ("L", (1024, 1024)), "water": ("RGBA", (256, 256))}
 
 
@@ -41,6 +41,12 @@ def table(name):
 
 def bundle():
     js = text("web/viewer.js")
+    for name in ("atmosphere","film","surfaces","landscape","interface","navigation","chassis","studio","gamepad"):
+        src = Path("web",name+".js")
+        marker = f"/* import {name} */"
+        if js.count(marker) != 1:
+            raise ValueError(f"Cannot locate unique viewer module {name}")
+        js = js.replace(marker, text(src))
     js = js.replace("embeddedPhotos()", json.dumps({k: photo(k) for k in PHOTOS}))
     for fn, convert in (
         ("embeddedJSON", table),
@@ -57,12 +63,15 @@ def bundle():
     )
     (BUILD / "campus.js").write_bytes(scene.replace("\n", "\r\n").encode())
     html = text("web/index.template.html")
+    if Path("web/hud.css").is_file():
+        html = html.replace("/* hud */",text("web/hud.css"))
+    html = html.replace("<!-- LICENSE -->", "<!--" + text("LICENSE") + "\n" + text("THIRD_PARTY.md") + "\n-->")
     for tag, code in (("THREE", text("vendor/three.min.js")), ("CAMPUS", scene), ("VIEWER", js)):
         token = "{{" + tag + "}}"
         if html.count(token) != 1:
             raise ValueError(f"Missing or duplicated template token {token}")
         html = html.replace(token, code.replace("</script>", r"<\/script>"))
-    # Keep the same bytes as the Windows XIII release on every OS.
+    # Emit a self-contained viewer for local use.
     return html.replace("\n", "\r\n").encode("utf-8")
 
 
@@ -82,6 +91,15 @@ def main():
     parser.add_argument("--output", type=Path, default=BUILD / "index.html")
     args = parser.parse_args()
     os.chdir(ROOT)
+    if args.web_only:
+        names = ("scene.gz", "scene.json")
+        present = [(BUILD / name).is_file() for name in names]
+        if any(present) and not all(present):
+            raise ValueError("Incomplete scene pair in build/. Keep both scene files or start with neither.")
+        if not any(present):
+            BUILD.mkdir(exist_ok=True, parents=True)
+            for name in names:
+                (BUILD / name).write_bytes((ROOT / "reference" / name).read_bytes())
     if not args.web_only:
         from geometry import generate
 
