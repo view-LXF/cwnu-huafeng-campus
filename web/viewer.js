@@ -1478,8 +1478,9 @@ function updateNature7(){
     if(d<54**2){q.dist=d;near.push(q)}
    }
   }
-  if(near.length>(quality===0?30:220))near.sort((a,b)=>a.dist-b.dist);
-  const n=Math.min(quality===0?30:220,near.length);
+  const limit=quality===0?16:220;
+  if(near.length>limit)near.sort((a,b)=>a.dist-b.dist);
+  const n=Math.min(limit,near.length);
   twigs.visible=branches.visible=n>0;twigs.count=branches.count=n;
   for(let j=0;j<n;j++){
    const {source,i}=near[j];
@@ -1500,7 +1501,9 @@ function grove(){
  D.trees.forEach(([x,y,z,h,kind],i)=>{
   if(kind===0&&h>5&&z>-19&&z<125&&x>183&&x<382&&!already7.has(i))paintedIndices7.push(i)
  });
- const paint=new T.InstancedMesh(new T.CylinderGeometry(.0177,.0196,1,11),new T.MeshLambertMaterial({color:0xd0cfc1}),paintedIndices7.length)
+ // Use a lower-cost open sleeve on integrated adapters.
+ const sleeve=new T.CylinderGeometry(.0177,.0196,1,compactGPU?7:11,1,compactGPU);
+ const paint=new T.InstancedMesh(sleeve,new T.MeshLambertMaterial({color:0xd0cfc1}),paintedIndices7.length);
  paintedIndices7.forEach((index,i)=>{
   const [x,y,z,h,,r]=D.trees[index];
   tmp.rotation.y=r;tmp.scale.set(h,1.22+.11*Math.sin(i*7),h);tmp.position.set(x,y+.52,z);tmp.updateMatrix();paint.setMatrixAt(i,tmp.matrix)

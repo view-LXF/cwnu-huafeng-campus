@@ -264,7 +264,7 @@ function updateWeather(){
 }
 function livingCampus(){treeRange();
  pointsLamp.material.uniforms.height.value=renderHeight;
- const reach=quality===2?115:quality===1?85:32;
+ const reach=quality===2?115:quality===1?85:24;
  const crease=quality===2?42:quality===1?24:8;
  for(const o of fieldDetails){
   const d=o.boundingSphere.center.distanceToSquared(camera.position),r=o.boundingSphere.radius;
@@ -329,7 +329,7 @@ function registerStand(leaf,bark,kind){
  stands7.push({leaf,tiers,levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
 }
 const stands7=[],standPoint7=new V(1e6,1e6,1e6);
-const standBands7=[[51,171,375],[182,441,808],[293,782,1200]];
+const standBands7=[[38,127,284],[182,441,808],[293,782,1200]];
 const standForward7=new V(),standAxis7=new V();
 let standQuality7=-1,standHalf7=0;
 function changeTree7(src,lot,slot,id){

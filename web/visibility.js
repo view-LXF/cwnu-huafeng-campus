@@ -98,7 +98,11 @@ function campusTrim(o,k,v,step,reach,lean){
   const limited=reach>0&&!cam.isOrthographicCamera&&lean(cam);
   const factor=cam===camera?Math.max(1,Math.abs(cam.projectionMatrix.elements[5])*.5):
    cam===wetEye?.54:cam===waterView||cam===gymCam7?.76:.31;
-  const distance=limited?reach*factor:0;
+  // Shorten the range of thin trim only when it falls below a pixel.
+  // Main-pass stills and the shadow camera retain the default cutoffs.
+  const interactive=limited&&cam===camera&&!frozen&&!shotInProgress&&!studioOpen;
+  const detail=interactive?clamp(renderHeight/880,.54,1):1;
+  const distance=limited?reach*factor*detail:0;
   if(limited)campusEye.setFromMatrixPosition(cam.matrixWorld);
   const clip=campusFrustum(cam);
   let first=0,end=boxes.length;
@@ -127,8 +131,10 @@ function addCampusSurface(k,values,makeNormals,lean=campusLean){
  if(boundary>0)build(boundary<v.length?v.subarray(0,boundary):v,campusFineLayers[k]||0);
  if(boundary<v.length)build(v.subarray(boundary),spec[2]);
  function build(data,reach){
-  const step=768; // 256 consecutive triangles per fine box
-  const groups=split?Math.ceil(data.length/(3*64000)):1;
+  // Smaller spans on integrated GPUs save vertex work at the cost of
+  // more submissions. Preserve the larger batches on discrete GPUs.
+  const step=compactGPU?384:768,capacity=compactGPU?33000:64000;
+  const groups=split?Math.ceil(data.length/(3*capacity)):1;
   const slots=Math.ceil(data.length/(3*step));
   for(let g=0;g<groups;g++){
    const start=Math.floor(g*slots/groups)*step*3;

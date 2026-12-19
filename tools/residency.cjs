@@ -81,7 +81,7 @@ function checkTrees(){
 
 async function main(){
  const file=process.argv[2]||'build/index.html',errors=[],requests=[];
- const browser=await openViewer();
+ const browser=await openViewer({discrete:process.env.DGPU!=='0'});
  try{
   const page=await browser.newPage({viewport:{width:1216,height:760},acceptDownloads:true});
   page.on('pageerror',e=>errors.push(e.message));
