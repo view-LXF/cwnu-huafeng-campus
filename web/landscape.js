@@ -481,7 +481,25 @@ function wetPavement(){
 // two completed cubes available during the short paint/glass transition.
 const cabinProbe={map:{value:null},previous:{value:null},weight:{value:0},fade:{value:1},
  front:null,back:null,history:null,eye:null,position:new V(),last:new V(),mood:-1,face:0,wait:0,stamp:0};
-function refreshCoachwork(){
+// Give the main view, shadow atlas and planar mirrors priority. New views,
+// photos and high quality still populate the car probe before the mirrors.
+let mirrorWork=false;
+function renderReflections(){
+ const c=cabinProbe,road=wetUniforms.roadFactor;
+ const later=quality===1&&!shotInProgress&&!frozen&&car.visible&&cameraRig!==2&&
+  c.map.value&&c.mood===tod&&car.position.distanceToSquared(c.last)<=256;
+ mirrorWork=sun.shadow.needsUpdate;
+ road.value=-1;
+ if(!later)refreshCoachwork();
+ updateMuseum();reflectShore();gymPass7();wetPavement();
+ if(later){
+  const factor=road.value;
+  // A car cubemap must never project the chase camera's road reflection.
+  try{road.value=-1;refreshCoachwork(mirrorWork)}
+  finally{road.value=factor}
+ }
+}
+function refreshCoachwork(busy=false){
  const c=cabinProbe;
  if(!car.visible||quality===0||cameraRig===2){c.weight.value=0;return}
  if(!c.eye){
@@ -501,7 +519,12 @@ function refreshCoachwork(){
   c.weight.value=photo?1:Math.min(1,c.weight.value+.25);
   c.fade.value=photo?1:Math.min(1,c.fade.value+.25);
   if(!c.face&&moved<(photo?.0001:quality===2?2.5:8.6))return;
-  if(!photo&&quality===1&&c.wait>0&&clock.value-c.stamp<.09){c.wait--;return}
+  if(!photo&&quality===1){
+   const age=clock.value-c.stamp;
+   // Skip at most one additional frame. A continuously visible lake
+   // cannot starve the cubemap, even when the display cadence is low.
+   if(c.wait>0&&age<.09||busy&&c.wait===0&&age<.065){c.wait--;return}
+  }
  }
  const old=renderer.getRenderTarget(),rain=rainVeil.visible,glow=pointsLamp.visible;
  const skyScale=sky.scale.x,oldShadow=renderer.shadowMap.autoUpdate;
@@ -539,6 +562,7 @@ function refreshCoachwork(){
 // twig clusters below a pixel, and keep a coarser version of each tree.
 const hiddenInReflection=[],simplifiedStands=[];
 function secondaryPass(cube){
+ if(!cube)mirrorWork=true;
  const skip=o=>{if(o?.visible){o.visible=false;hiddenInReflection.push(o)}};
  if(meadow7)skip(meadow7);
  for(const {twigs,branches} of woody7){skip(twigs);skip(branches)}

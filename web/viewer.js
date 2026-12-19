@@ -2770,7 +2770,7 @@ function render(){
  run11(clock.value);sky.position.copy(camera.position);
  updateSunCache();
  scene.fog.density=moods[tod][7]*(tod===3?.98:.78)/(1+pos.y*.0032);if(typeof livingCampus==='function')livingCampus();
- wetUniforms.roadFactor.value=-1;refreshCoachwork();updateMuseum();reflectShore();gymPass7();wetPavement();
+ renderReflections();
  // Only the main pass may rebuild shadows. Reflection passes temporarily
  // hide objects or substitute simpler geometry.
  renderer.shadowMap.needsUpdate=sun.shadow.needsUpdate;
