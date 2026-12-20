@@ -379,19 +379,22 @@ function enhanceBark(s,twigLimit=null){
   #include <project_vertex>`);
  s.fragmentShader='uniform sampler2D barkTex,barkMicro;varying vec4 treeP;uniform vec4 moisture;\n'+s.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
    vec2 barkUV=vec2(atan(treeP.z,treeP.x+.000001)*.15915494+.5,treeP.y*.64);
+   // Every ring wraps exactly once, including the coarse colour variation.
+   vec2 grainScale=vec2(1.,.32);
    #if __VERSION__ >= 300
    vec2 across=dFdx(barkUV),along=dFdy(barkUV);
    across.x-=round(across.x);along.x-=round(along.x);
    vec3 barkAlbedo=textureGrad(barkTex,barkUV,across,along).rgb;
    vec3 barkN=textureGrad(barkMicro,barkUV,across,along).rgb;
+   float flake=textureGrad(barkTex,barkUV*grainScale,across*grainScale,along*grainScale).g;
    #else
    vec3 barkAlbedo=texture2D(barkTex,barkUV).rgb;
    vec3 barkN=texture2D(barkMicro,barkUV).rgb;
+   float flake=texture2D(barkTex,barkUV*grainScale).g;
    #endif
    vec3 trunk=pow(barkAlbedo,vec3(2.28))*vec3(.77,.827,.86);
    float grain=dot(barkAlbedo,vec3(.26,.56,.18));
    float root=smoothstep(.0,1.1,treeP.w);
-   float flake=texture2D(barkTex,barkUV*.32).g;
    vec3 bark=mix(trunk,vec3(.082,.068,.052),.14)*(.80+.53*flake);
    bark*=mix(vec3(.56,.79,.42),vec3(1.),smoothstep(.17,1.55,treeP.w+.85*(flake-.5)));
    #ifdef USE_COLOR
@@ -400,10 +403,22 @@ function enhanceBark(s,twigLimit=null){
     bark=mix(bark,diffuseColor.rgb*(.09+.78*grain+.11*barkN.b),paint*chipped*step(.45,diffuseColor.r));
    #endif
    diffuseColor.rgb=bark*(.39+.61*root)*(1.-.33*moisture.x);
+   #if __VERSION__ >= 300
+   // Derive the grain axes from the branch surface in view space.
+   // A cap has no longitudinal extent and needs no normal perturbation.
+   vec3 dpX=-dFdx(vViewPosition),dpY=-dFdy(vViewPosition);
+   vec3 circum=dpX*along.y-dpY*across.y;
+   vec3 axial=dpY*across.x-dpX*along.x;
+   float handed=sign(across.x*along.y-along.x*across.y);
+   circum*=inversesqrt(max(dot(circum,circum),1.e-14));
+   axial*=inversesqrt(max(dot(axial,axial),1.e-14));
+   normal=normalize(normal+.77*handed*(circum*(barkN.r-.5)+axial*(barkN.g-.5)));
+   #else
    vec3 radial=inverseTransformDirection(normal,viewMatrix);
    vec3 tangent=normalize(vec3(-radial.z,.001,radial.x));
    vec3 slope=tangent*(barkN.r-.5)+cross(tangent,radial)*(barkN.g-.5);
-   normal=normalize(normal+mat3(viewMatrix)*slope*.77);`);
+   normal=normalize(normal+mat3(viewMatrix)*slope*.77);
+   #endif`);
 }
 
 

@@ -114,6 +114,46 @@ function checkTrees(){
  }
 }
 
+// The sun can reuse its previous shadow map while the eye tilts in
+// place. The low preset must keep the trees below the original horizon.
+function aerialRange(){
+ const paused=frozen,ratio=camera.aspect;
+ let checked=0,nearby=0,guarded=0;
+ try{
+  frozen=false;setQuality(0);jump(5);
+  const origin=pos.clone();origin.y=250;
+  const vp=new T.Matrix4(),fr=new T.Frustum(),ball=new T.Sphere();
+  for(const aspect of [16/9,9/19,21/9]){
+   for(const [pitch,angle,roll,dx] of [[0,0,0,0],[-1.42,0,0,0],[-1.42,.08,.025,2.95]]){
+    camera.position.copy(origin);camera.position.x+=dx;
+    camera.rotation.set(pitch,angle,roll,'YXZ');camera.aspect=aspect;
+    camera.updateProjectionMatrix();camera.updateMatrixWorld();treeRange();
+    fr.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    for(const {levels,slots,leaf,tiers} of stands7){
+     const a=leaf.instanceMatrix.array;
+     for(let i=0,j=0;i<levels.length;i++,j+=16){
+      ball.center.set(a[j+12],a[j+13]+.55*a[j+5],a[j+14]);
+      ball.radius=1.45*a[j+5];
+      if(ball.center.distanceToSquared(origin)<750**2){
+       if(levels[i]===4)throw Error('Missing high-altitude shadow caster');
+       nearby++
+      }
+      if(levels[i]===4||slots[i]>=tiers[levels[i]].main){
+       if(fr.intersectsSphere(ball))throw Error('Visible tree missed while tilting');
+       guarded++
+      }
+     }
+    }
+    checked++
+   }
+  }
+  if(!nearby||!guarded)throw Error('Aerial culling was not exercised');
+  return {checked,nearby,guarded}
+ }finally{
+  camera.aspect=ratio;camera.updateProjectionMatrix();frozen=paused
+ }
+}
+
 // Cross the near-detail budget and both sides of the first LOD band.
 // The camera and animation clocks stay under the test's control.
 function walkStand(){
@@ -177,6 +217,8 @@ async function main(){
   console.log('Geometry',report.geometry);
   report.vegetation=await page.evaluate(checkTrees);
   console.log('Vegetation',report.vegetation);
+  report.aerial=await page.evaluate(aerialRange);
+  console.log('AERIAL '+JSON.stringify(report.aerial));
   report.walk=await page.evaluate(walkStand);
   console.log('HANDOFF '+JSON.stringify(report.walk));
   // Feed a slow cadence into the actual scaler, then keep automatic draws

@@ -63,8 +63,8 @@ function createStability(film){
   // Five bilinear taps approximate a separable cubic reconstruction without
   // the small corner lobes. A slightly stronger cubic on compact adapters
   // keeps the window frames defined without a separate sharpening pass.
-  vec4 reproject(vec2 q,out float front){
-   front=1.;
+  vec4 reproject(vec2 q,out float front,out float back){
+   front=1.;back=1.;
    vec4 result=vec4(0.);
    if(state.w>0.)result=texture2D(prior,coord);
    else{
@@ -85,6 +85,7 @@ function createStability(film){
     sum+=(l.rgb*a.x+r.rgb*d.x)*mc.y;
     sum+=(btm.rgb*a.y+top.rgb*d.y)*mc.x;
     front=min(t.a,min(min(l.a,r.a),min(btm.a,top.a)));
+    back=max(t.a,max(max(l.a,r.a),max(btm.a,top.a)));
     result=vec4(sum/(1.-b.x*b.y),t.a);
    }
    return result;
@@ -134,8 +135,8 @@ function createStability(film){
    vec2 border=min(q,1.-q);
    bool inDepth=sky||state.w>0.||abs(old.z)<=old.w;
    if(state.z>0.&&inDepth&&old.w>0.&&min(border.x,border.y)>0.){
-    float front;
-    vec4 stored=reproject(q,front);
+    float front,back;
+    vec4 stored=reproject(q,front,back);
     vec3 l=texture2D(now,uv-vec2(raster.x,0.)).rgb,r=texture2D(now,uv+vec2(raster.x,0.)).rgb;
     vec3 b=texture2D(now,uv-vec2(0.,raster.y)).rgb,t=texture2D(now,uv+vec2(0.,raster.y)).rgb;
     vec3 lo=viewColor(min(raw,min(min(l,r),min(b,t))));
@@ -227,6 +228,13 @@ function createStability(film){
      // The closest of five samples catches a departing foreground
      // object even when the central depth missed its silhouette.
      float gone=(1.-smoothstep(.32,.47,front))*smoothstep(.036,.11,expected-front);
+     // If all five samples belonged to one closer surface, a passing
+     // object has exposed a background. Mixed-depth leaf edges can still
+     // reuse their history. Depth is logarithmic in camera-space metres.
+     float solid=1.-smoothstep(.006,.026,back-front);
+     float uncovered=solid*smoothstep(.032,.079,expected-back)*
+      (1.-smoothstep(.56,.68,back));
+     gone=max(gone,uncovered);
      keep*=1.-gone;
      if(up&&gone>.0)c=mix(c,filtered,gone);
     }
@@ -328,7 +336,7 @@ function createStability(film){
  const samples=[[1,-3],[-1,3],[5,1],[-5,-1],[-3,-7],[3,7],[-7,5],[7,-5],
   [3,-1],[-3,1],[1,5],[-1,-5],[7,3],[-7,-3],[5,-7],[-5,7]];
  u.spatial={value:new Float32Array(samples.flat().map(v=>v/16))};
- const eye=new V(),angle=new T.Quaternion(),lastOptics=new V();
+ const eye=new V(),angle=new T.Quaternion(),lastOptics=new V(),axis=new V();
  let valid=false,still=0,phase=0,weather=-1,lastMode='',lastFov=0,photo=false;
  function draw(material,target){
   quad.material=material;renderer.setRenderTarget(target);renderer.render(sc,cam)
@@ -388,7 +396,10 @@ function createStability(film){
   const motion=u.up.value?(desktop?.023:.053):(desktop?.017:.042);
   // Scale jitter smoothly for subpixel pans. A full jump between
   // opposite sample locations can exceed the camera's own displacement.
-  const rate=h*lens.elements[5]*Math.sqrt(Math.max(0.,1.-turn*turn));
+  // Only the optical axis moves the centre ray. A yaw near a vertical
+  // view is mostly roll, even though the quaternion angle can be large.
+  const a=camera.matrixWorld.elements;
+  const rate=.5*h*lens.elements[5]*Math.hypot(a[8]-axis.x,a[9]-axis.y,a[10]-axis.z);
   const fade=Math.min(1.,rate/1.6);
   const moving=desktop||moved>1e-7?motion:motion*(.4+.6*fade*fade*(3.-2.*fade));
   const amount=reset||locked?0:stationary?1/16:moving;
@@ -443,7 +454,8 @@ function createStability(film){
   }
   lastMode=mode;weather=tod;photo=studioOpen;valid=true;lastFov=camera.fov;
   lastOptics.copy(optics.value);
-  previous.copy(vp);eye.copy(camera.position);angle.copy(camera.quaternion)
+  previous.copy(vp);eye.copy(camera.position);angle.copy(camera.quaternion);
+  axis.setFromMatrixColumn(camera.matrixWorld,2)
  }
  return {target:sceneTarget,resize,run,reset(){valid=false},dispose(){
   for(const r of [current,history,next,resolve,screen,steady,tri])r.dispose()

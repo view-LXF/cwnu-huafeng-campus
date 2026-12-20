@@ -437,6 +437,10 @@ function treeRange(bake=false){
  const cutoff=Math.cos(Math.min(Math.PI,half+.258));
  standAxis7.copy(standForward7);standHalf7=half;
  standQuality7=bake?-1:level;standTrim7=trim;standPoint7.copy(p);
+ // The sun cache follows altitude and can survive an in-place tilt.
+ // Retain off-axis casters as its square footprint and offset grow.
+ const keepRadius=Math.max(147,3.8*p.y);
+ const keep2=keepRadius*keepRadius;
  const a=bands[0]**2,b=bands[1]**2,c=bands[2]**2;
  for(const src of stands7){
   const {leaf,levels,tiers,slots}=src,matrices=leaf.instanceMatrix.array;
@@ -459,7 +463,7 @@ function treeRange(bake=false){
     passes=Math.abs(right)*cx<=depth*sx+pad&&Math.abs(up)*cy<=depth*sy+pad?2:1
    }
    src.seen[i]=passes;
-   if(trim&&d>147*147&&along+y*standAxis7.y<Math.sqrt(d)*cutoff)to=4;
+   if(trim&&d>keep2&&along+y*standAxis7.y<Math.sqrt(d)*cutoff)to=4;
    if(to!==from){
     if(!changed&&to<4&&from<4&&Math.abs(to-from)===1&&Math.abs(Math.sqrt(d)-bands[Math.min(to,from)])<6)to=from;
     else{

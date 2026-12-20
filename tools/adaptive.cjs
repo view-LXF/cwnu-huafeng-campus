@@ -126,4 +126,22 @@ for(const [compact,q] of [[false,0],[true,1],[true,2]]){
  assert.equal(frames(1000/30,360),true);
  assert.equal(frames(10,3600),false);assert.equal(control.scale,1)
 }
+// A higher refresh rate can mask a sharp cost increase at the next size.
+// Count the initial drop, a probe and at most one return to the lower floor.
+for(const hz of [60,90,120,144,240]){
+ const {control,frames}=device();
+ let changes=0,seconds=0;
+ while(seconds<65){
+  const before=control.relief,ms=1000/(before?hz:30);
+  if(before!==frames(ms,1))changes++;
+  seconds+=ms/1000
+ }
+ assert.equal(changes,3);assert.equal(control.relief,true)
+}
+for(const pause of ['scene','pause']){
+ const {control,frames}=device();
+ assert.equal(frames(1000/30,150),true);
+ for(let i=0;i<3;i++){control[pause]();frames(1000/60,300)}
+ assert.equal(control.relief,false)
+}
 console.log('Cadence OK: 60–240 Hz, overload, suspension, dragging, recovery and compact floor hysteresis.');

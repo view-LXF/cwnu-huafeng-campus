@@ -24,7 +24,10 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   const meta=await evaluate(()=>[shots.length,routes.length,reviewRows.length,D.roads.length,renderer.info.programs.length,renderer.domElement.width,showStats,typeof window.testMood]);
   console.log(meta);ok(meta[0]>=117&&meta[1]===10&&meta[2]===115&&meta[3]===251&&meta[4]<125,'presets and program sharing');
   await shot('start');
-  const click=sel=>page.locator(sel).click({timeout:sel==='#pic'?240000:30000});
+  // On software GL a pending draw can block the frames Playwright needs
+  // to verify clickability. Keep actionability checks and the page timeout.
+  const software=await evaluate(()=>adapterLabel==='软件渲染');
+  const click=sel=>page.locator(sel).click({timeout:sel==='#pic'||software?240000:30000});
   // Capture is synchronous up to toBlob. On software WebGL it can take
   // longer than a normal button press. Reject the pair together if either
   // action fails, so closing the browser does not hide the original error.
@@ -76,7 +79,9 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   ok(await evaluate(()=>trail.at>8),'route seek');
   await click('#film');await click('#back');
   await page.keyboard.press('h');ok(await evaluate(()=>$('ui').classList.contains('gone')&&!$('unhide').hidden),'hide UI');
-  await click('#unhide');await click('#help');ok(await evaluate(()=>$('about').open),'help');await page.keyboard.press('Escape');
+  await click('#unhide');
+  ok(await evaluate(()=>!$('ui').classList.contains('gone')&&$('unhide').hidden),'show UI');
+  await click('#help');ok(await evaluate(()=>$('about').open),'help');await page.keyboard.press('Escape');
   await page.keyboard.press('m');ok(await evaluate(()=>$('map').classList.contains('gone')),'hide map');await page.keyboard.press('m');
   await click('#map');ok(await evaluate(()=>mode==='fly'&&Math.abs(pos.x-175)<4&&Math.abs(pos.z+304)<4),'click map center');
   await click('#prefs');await shot('settings');await click('#levels button:first-child');

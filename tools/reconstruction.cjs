@@ -172,6 +172,71 @@ async function replay(preset){
  const gl=renderer.getContext();frozen=true;
  return {preset,input,displayed,transition,drift,enter,leave,trail,boundary,trailSpill,edgeSpill,late,lock,wind,stillWall,restarts,afterPhoto,cut,fast,weather,restored,gl:gl.getError()}
 }
+// A neutral two-tone object at 100 m can stay within the local colour
+// range of stripes at 200 m. Isolate both planes in a separate layer.
+// Compare the first four frames to a run that never contained the object,
+// including the signed residual on the bright and dark halves.
+function checkOcclusionLayers(){
+ frozen=false;setQuality(0);setAutoResolution(true);jump(5);tour(33);
+ resizeView();clock.value=4.1;frame(0);
+ const basis=camera.matrixWorld.clone(),base=camera.quaternion.clone(),up=new V(0,1,0);
+ const canvas=document.createElement('canvas'),W=innerWidth,H=innerHeight;
+ canvas.width=272;canvas.height=126;
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});
+ const pitchPerPixel=2*Math.tan(camera.fov*Math.PI/360)/H;
+ const mask=camera.layers.mask;
+ camera.layers.set(30);
+ function sheet(z,card){
+  const w=pitchPerPixel*z*W,h=pitchPerPixel*z*H;
+  const pattern=card?'mix(.12,.61,step(.5,t.y))':
+   'mix(.018,.865,step(.5,fract(t.x*2880./(3.+2.*clamp(floor(t.y*22.-9.),0.,4.)))))';
+  const m=new T.ShaderMaterial({
+   vertexShader:'varying vec2 t;void main(){t=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+   fragmentShader:'varying vec2 t;void main(){float q='+pattern+';gl_FragColor=vec4(vec3(q),1.);}'
+  });
+  const mesh=new T.Mesh(new T.PlaneGeometry(2*w,2*h),m);
+  mesh.position.set(0,0,-z).applyMatrix4(basis);mesh.quaternion.copy(base);mesh.layers.set(30);
+  scene.add(mesh);return mesh
+ }
+ const bg=sheet(200,false),car=sheet(100,true),g=renderer.getContext();
+ function render(x){
+  camera.quaternion.copy(base).premultiply(new T.Quaternion().setFromAxisAngle(up,x*pitchPerPixel));
+  stability.run();
+  ctx.drawImage(renderer.domElement,W/2-136,H/2-63,272,126,0,0,272,126);
+  if(g.getError()||g.isContextLost())throw Error('GL during occluder test');
+  return ctx.getImageData(0,0,272,126).data
+ }
+ function sequence(pan,block){
+  stability.reset();
+  car.visible=block;
+  for(let i=0;i<5;i++)render(0);
+  car.visible=false;
+  return [1,2,3,4].map(i=>render(i*pan))
+ }
+ try{
+  const output={};
+  for(const pan of [.31,13.4,56]){
+   const clean=sequence(pan,false),test=sequence(pan,true);
+   output[pan]=test.map((a,n)=>{
+    let diff=0,strong=0,hi=0,lo=255,gain=0;
+    for(let i=0;i<a.length;i+=4){
+     const v=clean[n][i];hi=Math.max(hi,v);lo=Math.min(lo,v);
+     const x=a[i]-v;
+     diff+=Math.abs(x);strong+=Math.abs(x)>32;
+     gain+=x*(i<a.length/2?-1:1)
+    }
+    if(hi-lo<64)throw Error('Missing striped background');
+    const N=a.length/4;
+    return {mean:+(diff/N).toFixed(2),large:+(strong/N*100).toFixed(2),bias:+(gain/N).toFixed(2)}
+   })
+  }
+  return output
+ }finally{
+  for(const m of [car,bg]){scene.remove(m);m.geometry.dispose();m.material.dispose()}
+  camera.layers.mask=mask;camera.quaternion.copy(base);stability.reset();frozen=true
+ }
+}
+
 async function run(){
  const browser=await openViewer({discrete:process.env.DGPU!=='0'}),errors=[],requests=[],report=[];
  try{
@@ -186,6 +251,14 @@ async function run(){
   for(const q of qualityList.split(',')){
    assert(/^[012]$/.test(q));const r=await p.evaluate(replay,+q);
    console.log(JSON.stringify(r));report.push(r)
+  }
+  if(qualityList.split(',').includes('0')){
+   await p.setViewportSize({width:1440,height:810});
+   const layers=await p.evaluate(checkOcclusionLayers);
+   console.log('LAYERS '+JSON.stringify(layers));
+   for(const pan of Object.values(layers))for(const frame of pan){
+    assert(frame.mean<50&&Math.abs(frame.bias)<12,'Distant surface remained after uncovering')
+   }
   }
   fs.mkdirSync('tests',{recursive:true});
   fs.writeFileSync(path.join('tests',tag+'.json'),JSON.stringify(report,null,2)+'\n');

@@ -32,13 +32,18 @@ function createRenderPace(){
  const steps=[1,.85,.72,.60,.50];
  let level=0,last=-1,warm=0,elapsed=0,count=0,worst=0,slow=0,clear=0,dragHold=0;
  let recover=0,learn=0,gap=false;
- let relief=false,heavy=0,stable=0,retried=false;
+ let relief=false,heavy=0,stable=0,retryBelow=20;
  function empty(){elapsed=count=worst=0}
  function pause(ms=650){
-  last=-1;warm=ms;slow=clear=dragHold=heavy=stable=0;gap=false;empty()
+  // Suspended time is never counted. Keep completed healthy windows
+  // across short pauses so a route with frequent cuts can still recover.
+  last=-1;warm=ms;slow=clear=dragHold=heavy=0;gap=false;empty()
  }
- function reset(){level=compactGPU&&quality===0?2:0;relief=retried=false;recover=learn=0;pause(1050)}
- function scene(){retried=false;recover=learn=0;pause(380)}
+ function reset(){
+  level=compactGPU&&quality===0?2:0;relief=false;retryBelow=20;
+  stable=recover=learn=0;pause(1050)
+ }
+ function scene(){retryBelow=20;recover=learn=0;pause(380)}
  function tick(t,dragging=false){
   const dt=t-last,start=last<0;last=t;
   if(start||dt<=0)return false;
@@ -47,6 +52,7 @@ function createRenderPace(){
   gap=dt>300;
   if(warm>0){warm-=Math.min(dt,180);return false}
   const ms=Math.min(dt,90);
+  if(dragging)stable=0;
   dragHold=dragging?1400:Math.max(0,dragHold-ms);
   elapsed+=ms;count++;worst=Math.max(worst,ms);
   if(elapsed<460||count<6)return false;
@@ -65,14 +71,17 @@ function createRenderPace(){
    if(relief){
     // A 60 Hz cap at 720p may immediately fall back to 30 Hz at 810p.
     // After one failed promotion, wait for a new scene or real headroom.
-    stable=!dragHold&&cost<=(retried?12.75:20)?stable+span:0;
+    stable=!dragHold&&cost<=retryBelow?stable+span:0;
     if(stable>=6000){
-     relief=false;retried=true;recover=learn=0;pause(450)
+     // Even 90 or 120 Hz at the smaller size does not guarantee the
+     // next buffer will fit. Learn from the last attempted promotion.
+     retryBelow=Math.min(12.75,.83*cost);
+     relief=false;stable=recover=learn=0;pause(450)
     }
     return false
    }
    heavy=cost>=32?heavy+1:0;
-   if(heavy>=3){relief=true;pause(410);return false}
+   if(heavy>=3){relief=true;stable=0;pause(410);return false}
   }
   // A steady 60 Hz cap is not evidence of spare GPU capacity. Learn the new cadence once.
   // Reopen promotion after a scene change or a genuine improvement, never while dragging.
@@ -83,7 +92,7 @@ function createRenderPace(){
   const faster=!recover||cost<recover;
   clear=level&&!dragHold&&cost<16.96&&(faster||cost<10)?clear+span:0;
   if(clear>=(!faster?10000:cost<12.75?6000:11200)){
-   level--;recover=0;retried=false;pause(450);return true
+   level--;recover=0;retryBelow=20;pause(450);return true
   }
   return false
  }

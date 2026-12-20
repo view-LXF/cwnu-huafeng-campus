@@ -112,12 +112,19 @@ function lakeReplay({qualityId,baseline,frames,restart,pressure,reference}){
  const y0=yaw,step=2*Math.tan(camera.fov*Math.PI/360)/H;
  report.fov=camera.fov;
  const frameMs=[],averages=[];
+ let drawingReference=false;
  function draw(x,measure=true){
   clock.value=4.1;yaw=y0+x*step;
   const begin=performance.now();frame(0);
   ctx.drawImage(renderer.domElement,0,0,W,H);
   const pixels=ctx.getImageData(0,0,W,H).data;
   if(measure)frameMs.push(performance.now()-begin);
+  const size=report.dimensions;
+  if(size&&!drawingReference){
+   requireState(renderWidth===size[0]&&renderHeight===size[1]&&
+    renderer.domElement.width===size[2]&&renderer.domElement.height===size[3]&&
+    stability.target.samples===report.samples,'Frame size or sample count changed')
+  }
   requireState(!gl.isContextLost()&&!gl.getError(),'WebGL error');
   return pixels
  }
@@ -190,7 +197,15 @@ function lakeReplay({qualityId,baseline,frames,restart,pressure,reference}){
   const again=n=>{
    stability.reset();
    for(let i=0;i<n;i++)draw(0,false);
-   return [aligned(draw(.18,false)),aligned(draw(.36,false))]
+   const first=draw(.18,false),a=aligned(first);
+   const second=draw(.36,false),b=aligned(second);
+   let moved=0;
+   for(let y=box[1];y<box[3];y++)for(let x=box[0];x<box[2];x++){
+    const i=4*(y*W+x);
+    moved+=Math.abs(first[i+1]-second[i+1])>1
+   }
+   requireState(moved>100,'Repeated stale frame after restart');
+   return [a,b]
   };
   const left=again(21),right=again(26);
   report.restart=left.map((a,i)=>{
@@ -212,7 +227,7 @@ function lakeReplay({qualityId,baseline,frames,restart,pressure,reference}){
   // averages four source pixels, independent of the motion filter.
   const w=box[2]-box[0];
   requireState(Math.max(W,H)*2<=frameLimit,'Insufficient reference resolution');
-  setFrameSize(W*2,H*2);stability.reset();
+  drawingReference=true;setFrameSize(W*2,H*2);stability.reset();
   const ref=aligned(draw(0,false));
   report.reference=[renderWidth,renderHeight];
   requireState(renderWidth===2*W&&renderHeight===2*H,'Undersized reference');
