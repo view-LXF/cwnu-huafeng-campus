@@ -118,8 +118,9 @@ function setFrameSize(w,h,ratio=1){
  if(changed||filmFX!==sizedFX){filmFX?.resize(width,height);sizedFX=filmFX}
  renderWidth=width;renderHeight=height;
 }
+let previewReduced=false;
 function resizeView(){
- resizeAt=0;
+ resizeAt=0;previewReduced=false;
  const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
  camera.aspect=w/h;camera.updateProjectionMatrix();
  if(fixedUHD){
@@ -141,10 +142,20 @@ function resizeView(){
  // Bound the pixel short edge on 1080p and larger screens. Retain a
  // downshift on smaller panels rather than pinning them at native size.
  const relief=renderPace.relief&&stability&&quality===0;
- const target=Math.min([relief?720:810,900,1080][quality],native*[.75,5/6,1][quality]);
- const minimum=Math.max(quality===2?900:720,target)/short*(1+Number.EPSILON);
- const live=Math.min(ratio,Math.max(minimum,ratio*Math.max([relief?.60:.64,.8,.82][quality],renderPace.scale)));
- setFrameSize(w,h,studioOpen||frozen||!autoResolution?ratio:live)
+ function liveScale(reduced){
+  const target=Math.min([reduced?720:810,900,1080][quality],native*[.75,5/6,1][quality]);
+  const minimum=Math.max(quality===2?900:720,target)/short*(1+Number.EPSILON);
+  // Keep 1.5 * 0.60 from flooring an exact 810px edge to 809.
+  const scaled=ratio*Math.max([reduced?.60:.64,.8,.82][quality],renderPace.scale);
+  return Math.min(ratio,Math.max(minimum,scaled*(1+Number.EPSILON)))
+ }
+ setFrameSize(w,h,studioOpen||frozen||!autoResolution?ratio:liveScale(relief));
+ // Compare the actual pixels with the normal floor on this display.
+ // A capped phone can already be smaller than 720p without relief.
+ if(relief){
+  const normal=liveScale(false);
+  previewReduced=renderWidth<Math.floor(w*normal)||renderHeight<Math.floor(h*normal)
+ }
 }
 function deferViewResize(){resizeAt=performance.now()+160}
 function resumePace(){renderPace.pause()}

@@ -67,7 +67,7 @@ function updateHUD(){
    const canvas=renderer.domElement;
    const output=canvas.width===renderWidth&&canvas.height===renderHeight?'':' → '+canvas.width+' × '+canvas.height;
    const reduced=autoResolution&&stability&&renderPace.relief&&quality===0&&
-    !studioOpen&&!frozen&&!shotInProgress&&Math.min(renderWidth,renderHeight)<Math.min(810,.75*Math.min(innerWidth,innerHeight)*devicePixelRatio);
+    !studioOpen&&!frozen&&!shotInProgress&&previewReduced;
    const note=reduced?' · 临时降档':'';
    const device=adapterLabel&&innerWidth>=480?' · '+adapterLabel:'';
    $('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS'+note+' · '+renderWidth+' × '+renderHeight+output+device;

@@ -87,8 +87,49 @@ async function check(browser,backend){
  }catch(e){console.error(backend,errors.slice(0,3));throw e}
  finally{await page.close()}
 }
+async function checkPhone(browser){
+ const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:3}),errors=[];
+ try{
+  await page.context().setOffline(true);page.setDefaultTimeout(240000);
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,480))});
+  page.on('request',r=>{if(/^https?:/.test(r.url()))errors.push(r.url())});
+  await page.goto(pathToFileURL(process.argv[2]||'build/index.html').href+'?quality=0#view-5-1',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>window.ready||document.getElementById('progress')?.textContent.includes('Chrome'));
+  assert(await page.evaluate(()=>window.ready),errors.join('\n')||'Phone viewer failed');
+  for(const [width,height] of [[390,844],[844,390],[900,900]]){
+   await page.setViewportSize({width,height});
+   const rows=await page.evaluate(()=>{
+    frozen=false;compactGPU=true;showStats=true;setQuality(0);setAutoResolution(true);syncHUD();
+    let time=0;
+    const measure=(ms,n)=>{
+     for(let i=0;i<n;i++)paceFrame(time+=ms);
+     statStart=performance.now()-1000;updateHUD();
+     return [renderWidth,renderHeight,renderPace.relief,$('fps').textContent.includes('临时降档')]
+    };
+    const normal=measure(25,240),over=measure(45,150),back=measure(16,600);
+    if(renderer.getContext().getError()||!stability||devicePixelRatio!==3)throw Error('Invalid mobile setup');
+    frozen=true;return [normal,over,back]
+   });
+   console.log('PHONE',width,height,JSON.stringify(rows));
+   const [normal,over,back]=rows;
+   assert.deepEqual(back,normal);
+   assert.deepEqual(normal.slice(2),[false,false]);
+   assert.deepEqual(over.slice(2),[true,width===height]);
+   if(width===height)assert.deepEqual([normal[0],over[0]],[864,810]);
+   else{
+    assert.deepEqual(normal.slice(0,2),[width*1.5,height*1.5]);
+    assert.deepEqual(over.slice(0,2),normal.slice(0,2))
+   }
+  }
+  assert.deepEqual(errors,[])
+ }finally{await page.close()}
+}
 (async()=>{
  const browser=await openViewer();
- try{for(const mode of ['webgl1','webgl2-ldr','webgl2'])await check(browser,mode)}
+ try{
+  for(const mode of ['webgl1','webgl2-ldr','webgl2'])await check(browser,mode);
+  await checkPhone(browser)
+ }
  finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

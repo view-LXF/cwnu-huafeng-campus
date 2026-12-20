@@ -548,7 +548,12 @@ function addWaterShader(s){
   bend*=edge*(1.+1.32*exp(-range*.055));
   vec2 coord=clamp(uv+bend,shoreWindow.xy,shoreWindow.zw);
   vec2 spread=vec2(.00043,.00146)*(.4+1.36*windy);
-  vec3 reflection10=texture2D(shoreMap,coord).rgb*.54+.23*(texture2D(shoreMap,coord+spread).rgb+texture2D(shoreMap,coord-spread).rgb);
+  // Integrate the reflection over the vertical slope footprint.
+  // The mirror viewport includes only a small guard band.
+  spread+=min(vec2(.00065,.0026),.16*fwidth(bend));
+  vec2 upper=clamp(coord+spread,shoreWindow.xy,shoreWindow.zw);
+  vec2 lower=clamp(coord-spread,shoreWindow.xy,shoreWindow.zw);
+  vec3 reflection10=texture2D(shoreMap,coord).rgb*.5+.25*(texture2D(shoreMap,upper).rgb+texture2D(shoreMap,lower).rgb);
   float scatter=texture2D(pattern,wp.xz*.00061).r;
   vec3 volume=mix(vec3(.071,.104,.048),vec3(.028,.087,.071),open10);
   volume*=.71+.42*scatter+.151*shelter;

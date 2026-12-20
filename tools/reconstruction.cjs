@@ -220,25 +220,35 @@ function checkOcclusionLayers(){
   let before;
   for(let i=0;i<5;i++)before=render(0);
   car.visible=false;
-  // At 720p -> 810p the 16-sample still pass locks on frame 18.
+  // After five occluded frames, native locks on the fifth exposed
+  // frame and the 720p -> 810p reconstruction locks on the thirteenth.
   const frames=[];
   for(let i=1;i<=(pan?4:19);i++){
    const data=render(i*pan);
-   if(i<=4||i===13||i===19)frames.push({i,data})
+   frames.push({i,data})
   }
   return {before,frames}
  }
  try{
   const output={};
-  for(const pan of [0,.31,13.4,56]){
+  for(const key of [.31,13.4,56,'native',0]){
+   const pan=key==='native'?0:key;
+   if(!pan){
+    const up=key===0;
+    setFrameSize(W,H,up?8/9:1);
+    if(renderWidth!==(up?1280:1440)||renderHeight!==(up?720:810)||
+       renderer.domElement.width!==1440||renderer.domElement.height!==810)throw Error('Wrong occlusion grid')
+   }
    const clean=sequence(pan,false),test=sequence(pan,true);
    const other=pan?null:sequence(pan,true,true);
+   // Hold the same paint mask through both lock boundaries. A whole
+   // frame mean alone dilutes a narrow trail around a bumper or roof.
+   const body=[];
    if(other){
-    let paint=0;
-    for(let i=0;i<test.before.length;i+=4)paint+=Math.abs(test.before[i]-other.before[i])>48;
-    if(paint<6000||paint>10500)throw Error('Missing or unbounded stationary occluder')
+    for(let i=0;i<test.before.length;i+=4)if(Math.abs(test.before[i]-other.before[i])>48)body.push(i);
+    if(body.length<6000||body.length>10500)throw Error('Missing or unbounded stationary occluder')
    }
-   output[pan]=test.frames.map(({i:frame,data:a},n)=>{
+   output[key]=test.frames.map(({i:frame,data:a},n)=>{
     let diff=0,strong=0,hi=0,lo=255,gain=0,pair=0;
     for(let i=0;i<a.length;i+=4){
      const v=clean.frames[n].data[i];hi=Math.max(hi,v);lo=Math.min(lo,v);
@@ -248,9 +258,20 @@ function checkOcclusionLayers(){
      gain+=x*(i<a.length/2?-1:1)
     }
     if(hi-lo<64)throw Error('Missing striped background');
-    const N=a.length/4;
-    return {frame,mean:+(diff/N).toFixed(2),large:+(strong/N*100).toFixed(2),bias:+(gain/N).toFixed(2),
-     paint:other?+(pair/N).toFixed(3):undefined}
+    const N=a.length/4,stats={frame,mean:+(diff/N).toFixed(2),large:+(strong/N*100).toFixed(2),bias:+(gain/N).toFixed(2)};
+    if(other){
+     const b=other.frames[n].data,c=clean.frames[n].data;
+     let paint=0,one=0,two=0,first=0,second=0;
+     for(const i of body){
+      const d=Math.abs(a[i]-c[i]),e=Math.abs(b[i]-c[i]);
+      paint+=Math.abs(a[i]-b[i]);one+=d;two+=e;first+=d>32;second+=e>32
+     }
+     stats.paint=+(pair/N).toFixed(3);
+     stats.bodyPaint=paint/body.length;
+     stats.background=Math.max(one,two)/body.length;
+     stats.fraction=Math.max(first,second)/body.length
+    }
+    return stats
    })
   }
   return output
@@ -279,8 +300,16 @@ async function run(){
    await p.setViewportSize({width:1440,height:810});
    const layers=await p.evaluate(checkOcclusionLayers);
    console.log('LAYERS '+JSON.stringify(layers));
-   assert.deepEqual(layers[0].map(f=>f.frame),[1,2,3,4,13,19]);
-   for(const f of layers[0])assert(f.paint<1&&Math.abs(f.bias)<2,'Parked camera retained a departing car');
+   for(const key of ['native',0]){
+    assert.deepEqual(layers[key].map(f=>f.frame),Array.from({length:19},(_,i)=>i+1));
+    for(const f of layers[key]){
+     const locked=f.frame>=(key==='native'?5:13);
+     assert(f.paint<1&&Math.abs(f.bias)<2&&f.bodyPaint<2,'Parked camera retained a departing car');
+     // The revealed stripes start with fewer samples than the clean
+     // background. Check both paint runs, especially after lock.
+     assert(f.background<(locked?16:34)&&f.fraction<(locked?.25:.35),'Stationary background did not recover')
+    }
+   }
    for(const pan of Object.values(layers))for(const frame of pan){
     assert(frame.mean<50&&Math.abs(frame.bias)<12,'Distant surface remained after uncovering')
    }
