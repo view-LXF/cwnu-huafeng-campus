@@ -362,10 +362,10 @@ function registerStand(leaf,bark,kind){
    o.boundingSphere=new T.Sphere(new V(),5000);o.count=0;scene.add(o)
   }
   const lot={leaf:a,bark:b,kind,lod:tiers.length,distance:Infinity,order:new Uint32Array(n),min:n,max:0};
-  lot.total=lot.front=0;
+  lot.total=lot.front=lot.main=0;
   for(const o of [a,b]){
    o.onBeforeRender=(r,s,cam)=>{
-    o.count=!s.overrideMaterial&&(cam===camera||cam===waterView)?lot.front:lot.total
+    o.count=s.overrideMaterial?lot.total:cam===camera?lot.main:cam===waterView?lot.front:lot.total
    };
    o.onAfterRender=o.onBeforeShadow=()=>{o.count=lot.total}
   }
@@ -376,7 +376,8 @@ function registerStand(leaf,bark,kind){
 const stands7=[],standPoint7=new V(1e6,1e6,1e6);
 const standBands7=[[30,123,302],[62,281,694],[90,423,1012]];
 const standForward7=new V(),standAxis7=new V();
-let standQuality7=-1,standHalf7=0,standTrim7=false;
+const standRotation7=new T.Quaternion(),standRight7=new V(),standUp7=new V();
+let standQuality7=-1,standHalf7=0,standTrim7=false,standLensX7=0,standLensY7=0;
 function changeTree7(src,lot,slot,id){
  const a=lot.leaf,orig=src.leaf;
  lot.order[slot]=id;src.slots[id]=slot;
@@ -387,20 +388,19 @@ function changeTree7(src,lot,slot,id){
  }
  lot.min=Math.min(slot,lot.min);lot.max=Math.max(slot+1,lot.max)
 }
-// Keep the main and lake draws in the front of each instance buffer.
-// Shadow cameras, the height bake and other mirrors see the complete lot.
-// Swap only the pairs that crossed the boundary, not the full tree list.
-function splitStand(src,lot){
+// Two partitions of the same buffer. The lake keeps the wider
+// horizontal cone. Shadows and other mirrors see the complete lot.
+function splitStand(src,lot,end,threshold){
  const {order}=lot,seen=src.seen;
- let i=0,end=lot.leaf.count;
+ let i=0;
  while(i<end){
-  if(seen[order[i]]){i++;continue}
-  while(end>i&&!seen[order[end-1]])end--;
+  if(seen[order[i]]>=threshold){i++;continue}
+  while(end>i&&seen[order[end-1]]<threshold)end--;
   if(i===end)break;
   const id=order[i];
   changeTree7(src,lot,i++,order[--end]);changeTree7(src,lot,end,id)
  }
- lot.front=i;lot.total=lot.leaf.count
+ return i
 }
 function treeRange(bake=false){
  // A failed renderer callback must not leave a shortened draw count.
@@ -416,10 +416,19 @@ function treeRange(bake=false){
  }
  // Keep all nearby blockers, including trees outside the main view that
  // may appear in a mirror. Farther out, include a margin for fast pans.
- const half=Math.atan(Math.hypot(1,camera.aspect)*Math.tan(camera.fov*Math.PI/360));
+ const tanY=Math.tan(camera.fov*Math.PI/360)/camera.zoom,tanX=tanY*camera.aspect;
+ const lensX=Math.atan(tanX),lensY=Math.atan(tanY),half=Math.atan(Math.hypot(tanX,tanY));
  camera.getWorldDirection(standForward7);
  if(!bake&&!changed&&standPoint7.distanceToSquared(p)<9&&
-    Math.abs(standHalf7-half)<.04&&standAxis7.dot(standForward7)>.993)return;
+    Math.abs(standLensX7-lensX)<.04&&Math.abs(standLensY7-lensY)<.04&&Math.abs(standHalf7-half)<.04&&
+    Math.abs(standRotation7.dot(camera.quaternion))>Math.cos(.059))return;
+ // Reserve .118 radians for rotation (including roll), .04 for the
+ // lens and a little more for projection jitter at the screen edges.
+ standRotation7.copy(camera.quaternion);standLensX7=lensX;standLensY7=lensY;
+ standRight7.set(1,0,0).applyQuaternion(standRotation7);
+ standUp7.set(0,1,0).applyQuaternion(standRotation7);
+ const ax=Math.min(Math.PI/2,lensX+.165),ay=Math.min(Math.PI/2,lensY+.165);
+ const sx=Math.sin(ax),cx=Math.cos(ax),sy=Math.sin(ay),cy=Math.cos(ay);
  // Project the padded view cone onto the horizontal plane. The reflected
  // view keeps the same azimuth but has a wider lens and reversed pitch.
  const wide=Math.atan(Math.tan(half)/.89)+.205;
@@ -439,7 +448,17 @@ function treeRange(bake=false){
    let to=bake?1:d>c?3:d>b?2:d>a?1:0;
    const along=x*standAxis7.x+z*standAxis7.z;
    const radius=1.5*Math.abs(matrices[j-7])+4;
-   src.seen[i]=bake||limit<0||along+radius>=limit*Math.sqrt(x*x+z*z);
+   let passes=0;
+   if(bake)passes=2;
+   else if(limit<0||along+radius>=limit*Math.sqrt(x*x+z*z)){
+    // Whole-crown bound in world units, plus the cached 3 m of travel.
+    const h=Math.abs(matrices[j-7]),dy=y+.55*h-4,pad=1.6*h+3.5;
+    const depth=along+dy*standAxis7.y;
+    const right=x*standRight7.x+dy*standRight7.y+z*standRight7.z;
+    const up=x*standUp7.x+dy*standUp7.y+z*standUp7.z;
+    passes=Math.abs(right)*cx<=depth*sx+pad&&Math.abs(up)*cy<=depth*sy+pad?2:1
+   }
+   src.seen[i]=passes;
    if(trim&&d>147*147&&along+y*standAxis7.y<Math.sqrt(d)*cutoff)to=4;
    if(to!==from){
     if(!changed&&to<4&&from<4&&Math.abs(to-from)===1&&Math.abs(Math.sqrt(d)-bands[Math.min(to,from)])<6)to=from;
@@ -456,7 +475,9 @@ function treeRange(bake=false){
   }
   for(const lot of tiers){
    const {leaf:a,bark:b}=lot;
-   splitStand(src,lot);
+   lot.total=a.count;
+   lot.front=splitStand(src,lot,lot.total,1);
+   lot.main=splitStand(src,lot,lot.front,2);
    lot.distance=Math.sqrt(lot.distance);
    b.count=a.count;a.visible=b.visible=a.count>0;
    if(lot.min<lot.max){

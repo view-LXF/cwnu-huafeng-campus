@@ -63,7 +63,8 @@ function checkTrees(){
  try{return checkLive()}finally{frozen=wasFrozen}
  function checkLive(){
   const N=groveRows.length;
-  let views=0,verified=0,hidden=0,skipped=0;
+  let views=0,verified=0,hidden=0,skipped=0,main=0,lake=0;
+  const sphere=new T.Sphere();
   for(const q of [0,1,2]){
    setQuality(q);
    for(let j=0;j<shots.length;j++){
@@ -85,9 +86,15 @@ function checkTrees(){
       }
       const lot=tiers[level],index=slots[i],o=lot.leaf;
       if(index>=o.count||lot.order[index]!==i||o.count!==lot.bark.count||lot.bark.instanceMatrix!==o.instanceMatrix)throw Error('Tree slot mismatch');
-      if(index>=lot.front){
+      if(lot.main>lot.front||lot.front>lot.total)throw Error('Invalid pass counts');
+      main+=index<lot.main;lake+=index<lot.front;
+      if(index>=lot.main){
        center.set(xyz[16*i+12],xyz[16*i+13]+.55*xyz[16*i+5],xyz[16*i+14]);
        if(fr.containsPoint(center))throw Error('View rejected a crown at '+q+'/'+j);
+       if(index<lot.front){
+        sphere.set(center,1.5*xyz[16*i+5]);
+        if(fr.intersectsSphere(sphere))throw Error('Side plane clipped a tree at '+q+'/'+j)
+       }
        skipped++
       }
       for(let k=0;k<16;k++)if(xyz[16*i+k]!==o.instanceMatrix.array[16*index+k])throw Error('Tree transform mismatch');
@@ -102,8 +109,55 @@ function checkTrees(){
    }
   }
   if(!hidden||!skipped)throw Error('Never exercised interactive tree culling');
-  return {views,trees:N,verified,hidden,skipped}
+  if(main>=lake||main===0)throw Error('Main and mirror partitions were not exercised');
+  return {views,trees:N,verified,hidden,skipped,main,lake}
  }
+}
+
+// Cross the near-detail budget and both sides of the first LOD band.
+// The camera and animation clocks stay under the test's control.
+function walkStand(){
+ const paused=frozen;
+ frozen=false;
+ try{
+  setQuality(0);jump(48);
+  const eye=pos.clone(),dir=new V().subVectors(vec(shots[48][2]),eye);
+  dir.y=0;dir.normalize();
+  let previous,transitions=0,swaps=0,fadeSamples=0,peak=0,steps=0;
+  let last;
+  for(const sign of [1,-1])for(let i=0;i<=240;i++){
+   const p=camera.position.copy(eye).addScaledVector(dir,sign*(-12+.1*i));
+   camera.rotation.set(pitch,yaw,0,'YXZ');camera.updateMatrixWorld();
+   treeRange();updateNature7();steps++;
+   const current=new Map();
+   for(const {twigs,branches,near,assigned,reach} of woody7){
+    const n=twigs.count;
+    if(n>16||branches.count!==n||twigs.instanceMatrix!==branches.instanceMatrix)throw Error('Twig budget or alignment');
+    for(let j=0;j<near.length;j++){
+     const q=near[j],d=Math.hypot(q.x-p.x,q.y-p.y,q.z-p.z);
+     if(j>=n){
+      if(d<reach.value)throw Error('Visible twig outside the pool');
+      continue
+     }
+     if(assigned[j]!==q)throw Error('Stale twig slot');
+     const t=Math.min(1,Math.max(0,(d/reach.value-.68)/.32));
+     const weight=1-t*t*(3-2*t);
+     if(weight>0&&weight<1)fadeSamples++;
+     current.set(q,weight)
+    }
+   }
+   if(previous){
+    for(const [q,w] of current)if(!previous.has(q)){swaps++;peak=Math.max(peak,w)}
+    for(const [q,w] of previous)if(!current.has(q)){swaps++;peak=Math.max(peak,w)}
+   }
+   previous=current;
+   const live=stands7.map(s=>s.tiers[0].total);
+   if(last)for(let i=0;i<live.length;i++)transitions+=Math.abs(live[i]-last[i]);
+   last=live
+  }
+  if(!transitions||!swaps||!fadeSamples||peak>.001)throw Error('Abrupt or untested tree handoff '+JSON.stringify({transitions,swaps,peak}));
+  return {steps,transitions,swaps,fadeSamples,peak}
+ }finally{frozen=paused}
 }
 
 async function main(){
@@ -123,6 +177,8 @@ async function main(){
   console.log('Geometry',report.geometry);
   report.vegetation=await page.evaluate(checkTrees);
   console.log('Vegetation',report.vegetation);
+  report.walk=await page.evaluate(walkStand);
+  console.log('HANDOFF '+JSON.stringify(report.walk));
   // Feed a slow cadence into the actual scaler, then keep automatic draws
   // paused while verifying photo resolution and the restored canvas.
   report.sizes=await page.evaluate(()=>{

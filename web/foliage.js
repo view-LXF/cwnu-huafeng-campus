@@ -275,6 +275,16 @@ const treeBend=`
  transformed.z+=.059*height*cos(phase*1.61)+.005*height*wave;
  transformed.xz+=root*vec2(.012*sin(phase+rest.y*15.),.012*sin(phase*.84+rest.y*11.));`;
 const shootGrowth=`
+ if(uv.x>1.5&&shoot.w<.5&&viewRange<38.){
+  // Up close the small, connected shoots replace the low interior
+  // of the core. Keep the crown top and the distant silhouette fixed.
+  float close=1.-smoothstep(9.,38.,viewRange);
+  float lower=1.-smoothstep(.31,.79,transformed.y);
+  float side=fract(uv.x*2.)-.5;
+  float lobe=sin(dot(shoot.xyz,vec3(13.,23.,31.))+instanceMatrix[3].x*.76+instanceMatrix[3].z*.32);
+  transformed.xz*=1.+close*(-.33+.29*lobe*side);
+  transformed.y+=close*lower*(.125+.096*lobe*side);
+ }
  if(shoot.w>.5){
   float stopAt=(shoot.w>2.5?foliageBands.z:shoot.w>1.5?foliageBands.y:foliageBands.x)-10.;
   transformed=mix(transformed,shoot.xyz,smoothstep(.70*stopAt,stopAt,viewRange));
