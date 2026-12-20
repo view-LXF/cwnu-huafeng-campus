@@ -7,13 +7,16 @@ let pilot={id:null,x:0,y:0};
 function announce(s){
  const t=$('toast');t.textContent=s;t.classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('on'),1730)
 }
+function updateSizeLabel(){
+ $('uhdSize').textContent=fixedUHD?fullWidth+' × '+fullHeight+' · 暂停动态分辨率':'自动切至精细档，建议使用独立显卡'
+}
 function syncHUD(){
  if(!hudActive)return;
  $('time').innerHTML=icon(weatherIcons[tod])+moods[tod][0];
  $('time').title='光线与天气（T 切换）';
  [...$('weatherOptions').children].forEach((el,i)=>{el.classList.toggle('on',i===tod);el.setAttribute('aria-pressed',i===tod)});
  [...$('levels').children].forEach((el,i)=>{el.classList.toggle('on',i===quality);el.setAttribute('aria-pressed',i===quality)});
- $('spec').textContent=['降低渲染分辨率，优先保持移动流畅。','动态光照、环境遮蔽与柔光，适合日常漫游。','提高阴影、倒影和采样精度，适合拍照。'][quality];
+ $('spec').textContent=['适合核显和手机，优先保持移动流畅。','最高约 410 万像素，保留动态光照和环境遮蔽。','最高 4K，增强阴影、倒影和细节采样。摄影模式默认导出 4K。'][quality];
  if(quality&&!filmFX)$('spec').textContent+=' 当前设备改用基础光照。';
  $('film').innerHTML=icon(playing?'stop':'film')+(playing?'结束巡游':'电影巡游');
  $('film').classList.toggle('active',playing);
@@ -23,7 +26,8 @@ function syncHUD(){
  document.body.classList.toggle('walking',mode==='walk'||!!trail);
  $('showMap').checked=!$('map').classList.contains('gone');
  $('showTouch').checked=document.body.classList.contains('touch');
- $('autoRes').checked=autoResolution;
+ $('uhdChoice').hidden=frameLimit<3840;$('uhdLive').checked=fixedUHD;updateSizeLabel();
+ $('autoRes').checked=autoResolution&&!fixedUHD;$('autoRes').disabled=fixedUHD;
  $('showFps').checked=showStats;
  $('unhide').hidden=studioOpen||!$('ui').classList.contains('gone');
  $('fps').hidden=studioOpen||!showStats||!$('unhide').hidden;
@@ -55,7 +59,12 @@ function updateHUD(){
  }
  if(showStats){
   const now=performance.now();statCount++;
-  if(now-statStart>750){$('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight+(adapterLabel?' · '+adapterLabel:'');statStart=now;statCount=0}
+  if(now-statStart>750){
+   const canvas=renderer.domElement;
+   const output=canvas.width===renderWidth?'':' → '+canvas.width+' × '+canvas.height;
+   $('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight+output+(adapterLabel?' · '+adapterLabel:'');
+   statStart=now;statCount=0
+  }
  }
  soundFrame()
 }
@@ -94,13 +103,26 @@ const scenes=[
  {title:'钟鼓楼远眺',shot:7,light:0},
  {title:'灯火初上',shot:15,light:2},
  {title:'湖边听雨',shot:21,light:3},
- {title:'林荫晨光',shot:1,light:1,drive:[-.38,0,1,-.4,24,-8]}
+ {title:'林荫晨光',shot:1,light:1,drive:[-.38,0,1,-.4,24,-8]},
+ {title:'理科楼窗影',shot:64,light:1},
+ {title:'体育馆旁的单车',shot:45,light:1,close:{cycle:12,angle:1.34}},
+ {title:'灯塔路电动车',shot:93,light:1,close:{cycle:46,angle:.7}},
+ {title:'五环大道停车区',shot:85,light:1,close:{car:0,angle:.79}}
 ];
 let activeScene=-1;
 function pickScene(n){
  const spec=scenes[n];if(!spec)return;
  pressed={};drag=null;clearStick();
  light(spec.light);jump(spec.shot);
+ if(spec.close){
+  // Anchor to the parked object, so edits to data/layout.json carry over.
+  const q=spec.close,auto=q.car!==undefined;
+  const [x,y,z,t]=auto?autos11[q.car]:cycles11[q.cycle];
+  const angle=t+q.angle,d=auto?5:2.35;
+  const eye=new V(x+d*Math.cos(angle),y+(auto?1.26:1.13),z+d*Math.sin(angle));
+  aimView(eye,new V(x,y+(auto?.72:.562),z),(auto?45:42)+40*narrowScreen());
+  $('title').textContent=spec.title
+ }
  if(spec.drive){
   const [orbit,rig,paint,lift,steps,zoom]=spec.drive;
   cameraRig=rig;setMode('drive');setPaint(paint);
@@ -115,7 +137,11 @@ function isSceneActive(){
  const s=scenes[activeScene];
  return s&&idx===s.shot&&!playing&&!feature&&!trail&&mode===(s.drive?'drive':'fly')
 }
-const sceneThumbnails=[embeddedPhoto("shot0"),embeddedPhoto("shot1"),embeddedPhoto("shot2"),embeddedPhoto("shot3"),embeddedPhoto("shot4"),embeddedPhoto("shot5"),embeddedPhoto("shot6"),embeddedPhoto("shot7")];
+const sceneThumbnails=[
+ embeddedPhoto("shot0"),embeddedPhoto("shot1"),embeddedPhoto("shot2"),embeddedPhoto("shot3"),
+ embeddedPhoto("shot4"),embeddedPhoto("shot5"),embeddedPhoto("shot6"),embeddedPhoto("shot7"),
+ embeddedPhoto("shot8"),embeddedPhoto("shot9"),embeddedPhoto("shot10"),embeddedPhoto("shot11")
+];
 const bestViews=[1,0,5,12,21,7,8,4,3,13,15,9,6,10];
 function prepareSearch(){
  const dest=$('dest');
@@ -238,6 +264,7 @@ function prepareHUD(){
  $('cruise').onclick=setCruise;
  $('showMap').onchange=e=>$('map').classList.toggle('gone',!e.target.checked);
  $('autoRes').onchange=e=>setAutoResolution(e.target.checked);
+ $('uhdLive').onchange=e=>setFixedUHD(e.target.checked);
  $('showFps').onchange=e=>{showStats=e.target.checked;statCount=0;statStart=performance.now();syncHUD()};
  $('touchGuide').onclick=()=>{$('settings').close();panel('about')};
  $('fullscreen').onclick=()=>{$('settings').close();toggleFull()};

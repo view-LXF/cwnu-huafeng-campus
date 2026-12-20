@@ -5,13 +5,18 @@ const optics={value:new T.Vector3(0,0,0)};
 let quality=1,filmFX=null,renderWidth=0,renderHeight=0;
 function setQuality(n){
  quality=clamp(n,0,2);
+ if(quality!==2)fixedUHD=false;
  renderPace.reset();
  const high=quality===2,low=quality===0;
  document.body.classList.toggle('economy',low);
  setGroundQuality(low);lastStand7.x=1e6;
+ setCampusShadowSize();
+ if(stability){stability.dispose();stability=null}
  if(filmFX){filmFX.dispose();filmFX=null}
  const view=renderer.getContext(),max=renderer.capabilities.maxTextureSize;
  const size=Math.min(max,high?4096:low?1536:3072);
+ sun.shadow.normalBias=low?.061:high?.022:.03;
+ sun.shadow.bias=low?-.000025:-.000012;
  if(size!==sun.shadow.mapSize.x){
   sun.shadow.mapSize.set(size,size);sun.shadow.map?.dispose();sun.shadow.map=null
  }
@@ -19,6 +24,7 @@ function setQuality(n){
  surfaceBuffer.setSize(high?1728:low?640:1152,high?972:low?360:648);
  gymRT7.setSize(high?1024:low?448:768,high?576:low?252:432);
  if(!low&&renderer.capabilities.isWebGL2&&view.getExtension('EXT_color_buffer_float'))filmFX=createFilm(high);
+ if(renderer.capabilities.isWebGL2)stability=createStability(filmFX);
  resizeView();
  if(typeof syncHUD==='function')syncHUD()
 }
@@ -33,6 +39,8 @@ function createFilm(high){
  rt.depthTexture=new T.DepthTexture(1,1,T.UnsignedIntType);
  const buf=()=>new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,depthBuffer:false,minFilter:T.LinearFilter,magFilter:T.LinearFilter});
  const near=buf(),far=buf(),wide=buf();
+ const canSample=high&&!compactGPU&&!!gl.getExtension('EXT_float_blend');
+ const offsets=[[-.375,-.125],[.125,-.375],[.375,.125],[-.125,.375]];
  const vert=`varying vec2 uv0;void main(){uv0=.5+.5*position.xy;gl_Position=vec4(position.xy,0.,1.);}`;
  // These depth queries are identical over the whole fullscreen triangle.
  const combineVert=`
@@ -70,13 +78,13 @@ function createFilm(high){
   c+=tap(vec2(1.5,0.))+tap(vec2(-1.5,0.))+tap(vec2(0.,1.5))+tap(vec2(0.,-1.5));
   gl_FragColor=vec4(c/12.,1.);
  }`);
- const combine=shader({optics,fullFilm:{value:false},hdr:{value:rt.texture},dep:{value:rt.depthTexture},bNear:{value:near.texture},bWide:{value:wide.texture},px:{value:new T.Vector2()},lens:{value:new T.Vector4()},weather:weatherUniform,exposure:{value:1},sunUV:{value:new T.Vector3()}},`
+ const combine=shader({optics,fullFilm:{value:false},tap:{value:0},tapWeight:{value:1},hdr:{value:rt.texture},dep:{value:rt.depthTexture},bNear:{value:near.texture},bWide:{value:wide.texture},px:{value:new T.Vector2()},lens:{value:new T.Vector4()},weather:weatherUniform,exposure:{value:1},sunUV:{value:new T.Vector3()}},`
  uniform sampler2D hdr,bNear,bWide;
  uniform highp sampler2D dep;
  flat in float sunVisibility;
  flat in float focusDepth;
  uniform vec2 px;uniform vec4 lens,weather;uniform float exposure;uniform vec3 sunUV;
- uniform vec3 optics;uniform bool fullFilm;
+ uniform vec3 optics;uniform bool fullFilm,forHistory;uniform float tap,tapWeight;
  const vec3 luma=vec3(.2126,.7152,.0722);
  float depthAt(vec2 p){
   float d=textureLod(dep,p,0.).r;
@@ -151,13 +159,16 @@ function createFilm(high){
   return vec3(1.,.658,.318)*(glow+streak)*sunVisibility*.2;
  }
  void main(){
-  float seed=interleave(gl_FragCoord.xy);
+  float seed=interleave(gl_FragCoord.xy+vec2(19.,31.)*tap);
   const float aa=${high?'.052':'.117'};
   vec3 c;
   if(fullFilm){
    vec3 base=texture2D(hdr,uv0).rgb;
    vec3 adj=(texture2D(hdr,uv0+vec2(px.x,0)).rgb+texture2D(hdr,uv0-vec2(px.x,0)).rgb+texture2D(hdr,uv0+vec2(0,px.y)).rgb+texture2D(hdr,uv0-vec2(0,px.y)).rgb)*.25;
-   c=mix(base,adj,aa);
+   // Limit local contrast to small differences. This keeps the rim of a
+   // bright sky or a headlight free of sharpening halos.
+   vec3 bound=base*.28+.014;
+   c=base+clamp(base-adj,-bound,bound)*${high?'.19':'.08'};
   }else{
    // Two bilinear samples preserve the centre weight. At most 0.37%
    // of the kernel shifts from the four cardinal taps to the diagonal.
@@ -171,39 +182,73 @@ function createFilm(high){
   vec3 bloom=texture2D(bNear,uv0).rgb*.34+texture2D(bWide,uv0).rgb*.66;
   c+=bloom*(.076+.215*weather.y)+lightShaft(uv0);
   vec2 v=uv0-.5;
-  c*=exposure*(1.048-.519*dot(v,v));
+  c*=exposure*(1.03-.387*dot(v,v));
   c=roll(c);
   float y=dot(c,luma);
-  vec3 low=vec3(.006,.016,.023)*pow(max(1.-y,0.),3.);
-  c=mix(vec3(y),c,1.065-.14*weather.z)+low;
-  c=mix(c,vec3(y),smoothstep(.72,1.,y)*.23);
-  c=(c-.18)*1.045+.18;
-  gl_FragColor=vec4(clamp(c,0.,1.),1.);
+  vec3 low=vec3(.009,.012,.014)*pow(max(1.-y,0.),3.);
+  c=mix(vec3(y),c,.953-.072*weather.z)+low;
+  c=mix(c,vec3(y),smoothstep(.65,1.,y)*.31);
+  c=(c-.18)*1.017+.18;
+  if(forHistory){gl_FragColor=vec4(sqrt(clamp(c,0.,1.)),1.);return;}
+  gl_FragColor=vec4(clamp(c,0.,1.)*tapWeight,1.);
   #include <colorspace_fragment>
-  gl_FragColor.rgb+=(seed-.5)*.0035;
+  gl_FragColor.rgb+=(seed-.5)*.0035*tapWeight;
  }`,combineVert);
+ combine.uniforms.forHistory={value:false};
+ const present=shader({still:{value:null}},`
+  uniform sampler2D still;
+  void main(){
+   gl_FragColor=vec4(texture2D(still,uv0).rgb,1.);
+   #include <colorspace_fragment>
+  }`);
  function draw(m,target){fs.material=m;renderer.setRenderTarget(target);renderer.render(sc,cam)}
  function blurTo(src,dst,f){
   blur.uniforms.img.value=src.texture;blur.uniforms.knee.value=src===rt?1:0;
   blur.uniforms.stepUV.value.set(f/src.width,f/src.height);draw(blur,dst)
  }
  const viewSun=new V();
+ function sample(target,i){
+  renderer.setRenderTarget(rt);renderer.render(scene,camera);
+  blurTo(rt,near,1.35);blurTo(near,far,1.62);blurTo(far,wide,1.84);
+  const u=combine.uniforms,t=Math.tan(camera.fov*Math.PI/360);
+  u.fullFilm.value=studioOpen||shotInProgress;
+  u.tap.value=i;u.tapWeight.value=target&&!u.forHistory.value?1/offsets.length:1;
+  u.lens.value.set(camera.near,camera.far,t*camera.aspect,t);u.exposure.value=renderer.toneMappingExposure;
+  viewSun.copy(day10.value).multiplyScalar(3900).add(camera.position).project(camera);
+  u.sunUV.value.set(.5+.5*viewSun.x,.5+.5*viewSun.y,(tod!==2&&tod!==3&&viewSun.z<1&&Math.abs(viewSun.x)<1&&Math.abs(viewSun.y)<1)?1:0);
+  renderer.autoClear=!i;
+  draw(combine,target);
+  renderer.autoClear=true
+ }
  return {
-  target:rt,
+  target:rt,stillSamples:canSample?offsets.length:1,
   resize(w,h){
    rt.setSize(w,h);near.setSize(Math.ceil(w/3),Math.ceil(h/3));far.setSize(Math.ceil(w/8),Math.ceil(h/8));wide.setSize(Math.ceil(w/16),Math.ceil(h/16));
    combine.uniforms.px.value.set(1/w,1/h);
   },
-  draw(){
-   renderer.setRenderTarget(rt);renderer.render(scene,camera);
-   blurTo(rt,near,1.35);blurTo(near,far,1.62);blurTo(far,wide,1.84);
-   const u=combine.uniforms,t=Math.tan(camera.fov*Math.PI/360);
-   u.fullFilm.value=studioOpen||shotInProgress;
-   u.lens.value.set(camera.near,camera.far,t*camera.aspect,t);u.exposure.value=renderer.toneMappingExposure;
-   viewSun.copy(day10.value).multiplyScalar(3900).add(camera.position).project(camera);
-   u.sunUV.value.set(.5+.5*viewSun.x,.5+.5*viewSun.y,(tod!==2&&tod!==3&&viewSun.z<1&&Math.abs(viewSun.x)<1&&Math.abs(viewSun.y)<1)?1:0);
-   draw(combine,null)
+  draw(output=null){
+   combine.uniforms.forHistory.value=!!output;
+   if(!shotInProgress||!canSample){sample(output,0);return}
+   // Subpixel offsets change only the projection. Animation, light caches,
+   // steering and mirror probes stay at the same instant for the whole PNG.
+   const still=buf(),p=camera.projectionMatrix,e=p.elements;
+   const x=e[8],y=e[9],clear=renderer.autoClear;
+   try{
+    still.setSize(rt.width,rt.height);
+    combine.blending=T.AdditiveBlending;
+    for(let i=0;i<offsets.length;i++){
+     e[8]=x+offsets[i][0]*2/rt.width;e[9]=y+offsets[i][1]*2/rt.height;
+     camera.projectionMatrixInverse.copy(p).invert();
+     sample(still,i)
+    }
+    present.uniforms.still.value=still.texture;
+    draw(present,null)
+   }finally{
+    e[8]=x;e[9]=y;camera.projectionMatrixInverse.copy(p).invert();
+    combine.blending=T.NormalBlending;renderer.autoClear=clear;
+    present.uniforms.still.value=null;renderer.setRenderTarget(null);still.dispose()
+   }
   },
-  dispose(){for(let r of [near,far,wide,rt,blur,combine,tri])r.dispose()}
+  dispose(){for(let r of [near,far,wide,rt,blur,combine,present,tri])r.dispose()}
  }
 }

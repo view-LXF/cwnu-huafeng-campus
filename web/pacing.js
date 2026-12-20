@@ -1,15 +1,31 @@
 // Pick a conservative first frame for mobile and integrated adapters.
 // Device information stays in the current tab. No strings are persisted.
-let autoResolution=true,compactGPU=false,adapterLabel='';
+let autoResolution=true,fixedUHD=false,compactGPU=false,adapterLabel='',frameLimit=4096;
 function pickAdapter(){
  const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
  const name=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'';
+ frameLimit=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+  ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
  compactGPU=/(?:Intel.*(?:UHD|HD Graphics|Iris)|AMD Radeon\(TM\) Graphics|Adreno|Mali|PowerVR|SwiftShader|llvmpipe)/i.test(name);
  adapterLabel=/NVIDIA/i.test(name)?'NVIDIA':/Intel/i.test(name)?'Intel':/Radeon/i.test(name)?'Radeon':'';
  if(/SwiftShader|llvmpipe/i.test(name))adapterLabel='软件渲染'
 }
 function setAutoResolution(on){
  autoResolution=on;renderPace.reset();resizeView();syncHUD()
+}
+function setFixedUHD(on){
+ fixedUHD=on&&frameLimit>=3840;
+ if(fixedUHD&&quality!==2){setQuality(2);return}
+ renderPace.reset();resizeView();syncHUD()
+}
+// Both live supersampling and PNG capture use the same long edge, aspect
+// correction and allocation ceiling. The maximum covers 3840 x 2400.
+function longEdgeSize(target){
+ const ratio=Math.max(camera.aspect,1/camera.aspect);
+ const aspect=Math.abs(ratio-16/9)<.002?16/9:ratio;
+ const side=Math.min(frameLimit,Math.floor(Math.sqrt(9216000*aspect)),target);
+ const short=Math.max(1,Math.round(side/aspect));
+ return camera.aspect>=1?[side,short]:[short,side]
 }
 /* One rAF timestamp per rendered frame. No per-frame timers, arrays or GPU readbacks. */
 function createRenderPace(){
@@ -62,22 +78,36 @@ let fullWidth=0,fullHeight=0,sizedFX=null,resizeAt=0,paceMode,paceShot,paceMood,
 function setFrameSize(w,h,ratio=1){
  const width=Math.max(1,Math.floor(w*ratio)),height=Math.max(1,Math.floor(h*ratio));
  const changed=width!==renderWidth||height!==renderHeight;
- if(changed){
-  // Three's setPixelRatio calls setSize internally. Change the buffer only once.
-  if(w*ratio<1||h*ratio<1)renderer.setDrawingBufferSize(width,height,1);
-  else renderer.setDrawingBufferSize(w,h,ratio);
-  renderWidth=renderer.domElement.width;renderHeight=renderer.domElement.height
+ // Keep history on the display grid when the frame controller reduces the
+ // geometric pass. PNGs, scripted frames and UHD always use their own size.
+ const reconstruct=stability&&!shotInProgress&&!frozen&&autoResolution&&!fixedUHD;
+ const dw=reconstruct?Math.max(width,Math.min(fullWidth,Math.round(w*devicePixelRatio))):width;
+ const dh=reconstruct?Math.max(height,Math.min(fullHeight,Math.round(h*devicePixelRatio))):height;
+ if(dw!==renderer.domElement.width||dh!==renderer.domElement.height){
+  renderer.setDrawingBufferSize(dw,dh,1)
  }
+ renderWidth=width;renderHeight=height;
  if(changed||filmFX!==sizedFX){filmFX?.resize(renderWidth,renderHeight);sizedFX=filmFX}
+ if(!shotInProgress)stability?.resize(width,height,dw,dh)
 }
 function resizeView(){
  resizeAt=0;
  const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
  camera.aspect=w/h;camera.updateProjectionMatrix();
- const ratio=Math.min([.86,1.1,1.6][quality],devicePixelRatio*(quality===2?1.17:1),Math.sqrt([1320000,2332800,4608000][quality]/(w*h)));
+ if(fixedUHD){
+  [fullWidth,fullHeight]=longEdgeSize(3840);
+  setFrameSize(fullWidth,fullHeight);
+  if(hudActive)updateSizeLabel();
+  return
+ }
+ // Work in physical pixels. A 16:10 panel can run at native 2560 × 1600
+ // on Balanced. Fine permits 4K or spatial supersampling on smaller panels.
+ const budget=[2304000,4096000,8294400][quality];
+ const ratio=Math.min([1.5,1.5,2][quality],devicePixelRatio*(quality===2?1.34:1),
+  Math.sqrt(budget/(w*h)),frameLimit/Math.max(w,h));
  fullWidth=Math.max(1,Math.floor(w*ratio));fullHeight=Math.max(1,Math.floor(h*ratio));
- // On a phone, never shrink the shorter side below 360 backing pixels.
- const minimum=Math.min(1,360/Math.min(fullWidth,fullHeight));
+ // Keep thin railings and glazing readable when sustained load triggers scaling.
+ const minimum=Math.min(1,Math.max([.6,.65,.74][quality],[720,720,900][quality]/Math.min(fullWidth,fullHeight)));
  const factor=studioOpen||frozen||!autoResolution?1:Math.max(minimum,renderPace.scale);
  setFrameSize(w,h,ratio*factor)
 }
@@ -88,7 +118,7 @@ function paceFrame(t){
   if(t<resizeAt)return;
   resizeView();renderPace.scene()
  }
- if(!autoResolution||studioOpen||savingPhoto||shotInProgress)return;
+ if(fixedUHD||!autoResolution||studioOpen||savingPhoto||shotInProgress)return;
  for(let i=0;i<paceDialogs.length;i++)if(paceDialogs[i].open){resumePace();return}
  if(mode!==paceMode||idx!==paceShot||tod!==paceMood||playing!==pacePlay){
   if(paceMode!==undefined)renderPace.scene();

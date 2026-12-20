@@ -9,13 +9,27 @@ async function checkGeometry(){
  const counts={positions:0,stored:0,bytesBefore:0,bytesAfter:0,meshes:0};
  const groups=new Map(Object.keys(mat).map(k=>[mat[k],[]]));
  const originals=new Map(groundMeshes.map(({mesh,base})=>[mesh,base]));
+ const detail=new Map();
+ counts.sharedTerrain=0;
+ for(const {mesh,smooth,full} of groundMeshes){
+  if(!smooth)continue;
+  detail.set(mesh,full);
+  const a=full.attributes.position.array,b=smooth.attributes.position.array,c=full.index?.array;
+  const indices=smooth.index.array;
+  if(indices.length!==(c?c.length:a.length/3))throw Error('Terrain length');
+  for(let i=0;i<indices.length;i++){
+   const j=(c?c[i]:i)*3,h=indices[i]*3;
+   if(a[j]!==b[h]||a[j+1]!==b[h+1]||a[j+2]!==b[h+2])throw Error('Terrain position');
+  }
+  counts.sharedTerrain+=indices.length
+ }
  for(const o of scene.children)if(o.isMesh&&o.matrixAutoUpdate===false){
   const group=groups.get(originals.get(o)||o.material);
-  if(group)group.push(o.geometry)
+  if(group)group.push(detail.get(o)||o.geometry)
  }
  const omitted=omittedVergeTriangles;
  for(const [k,n] of D.chunks){
-  const ar=await stream.positions(n),src=k==='sidewalk'?cleanAbutments(ar):ar;
+  const ar=await stream.positions(n),src=k==='sidewalk'?cleanAbutments(ar):fitAvenue(k,ar);
   const packed=src.length>=36000&&!campusFixedOrder.has(k)?campusSpatialSort(k,src,campusFineParts[k])[0]:src;
   const normals=campusNormals(packed).array,list=groups.get(mat[k]);
   let start=0;
@@ -53,7 +67,7 @@ function checkTrees(){
    const vp=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
    const fr=new T.Frustum().setFromProjectionMatrix(vp),center=new V();
    let total=0;
-   for(const {levels,slots,leaf,tiers} of stands7){
+   for(const {levels,slots,leaf,bark,tiers} of stands7){
     const xyz=leaf.instanceMatrix.array,color=leaf.instanceColor.array;
     let present=0;
     for(let i=0;i<leaf.count;i++){
@@ -68,6 +82,7 @@ function checkTrees(){
      if(index>=o.count||lot.order[index]!==i||o.count!==lot.bark.count||lot.bark.instanceMatrix!==o.instanceMatrix)throw Error('Tree slot mismatch');
      for(let k=0;k<16;k++)if(xyz[16*i+k]!==o.instanceMatrix.array[16*index+k])throw Error('Tree transform mismatch');
      for(let k=0;k<3;k++)if(color[3*i+k]!==o.instanceColor.array[3*index+k])throw Error('Foliage colour mismatch');
+     for(let k=0;k<3;k++)if(bark.instanceColor.array[3*i+k]!==lot.bark.instanceColor.array[3*index+k])throw Error('Bark colour mismatch');
      verified++;present++
     }
     if(present!==tiers.reduce((s,l)=>s+l.leaf.count,0))throw Error('Duplicate tree')
