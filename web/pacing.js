@@ -111,8 +111,12 @@ function resizeView(){
  // Keep thin railings and glazing readable when sustained load triggers scaling.
  // Use the unrounded screen size to avoid hunting by a pixel on wide
  // displays as the device scale changes around the short-edge limit.
- const minimum=[720,720,900][quality]/Math.min(w,h)*(1+Number.EPSILON);
- const live=Math.min(ratio,Math.max(minimum,ratio*Math.max([.6,.65,.74][quality],renderPace.scale)));
+ const short=Math.min(w,h),native=short*devicePixelRatio;
+ // Bound the pixel short edge on 1080p and larger screens. Retain a
+ // downshift on smaller panels rather than pinning them at native size.
+ const target=Math.min([810,900,1080][quality],native*[.75,5/6,1][quality]);
+ const minimum=Math.max(quality===2?900:720,target)/short*(1+Number.EPSILON);
+ const live=Math.min(ratio,Math.max(minimum,ratio*Math.max([.64,.8,.82][quality],renderPace.scale)));
  setFrameSize(w,h,studioOpen||frozen||!autoResolution?ratio:live)
 }
 function deferViewResize(){resizeAt=performance.now()+160}

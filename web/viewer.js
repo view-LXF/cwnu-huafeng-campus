@@ -2615,8 +2615,11 @@ function render(){
  // Offline reel and still-image tools supply their own wall clock.
  if(frozen)clock.value=performance.now()*.001;
  run11(clock.value);walkingLight.draw();sky.position.copy(camera.position);
+ // Photography can change the active tree level without moving the eye.
+ // Resolve it before deciding whether the previous sun map is reusable.
+ if(typeof livingCampus==='function')livingCampus();
  updateSunCache();
- scene.fog.density=moods[tod][7]*(tod===3?.98:.78)/(1+pos.y*.0032);if(typeof livingCampus==='function')livingCampus();
+ scene.fog.density=moods[tod][7]*(tod===3?.98:.78)/(1+pos.y*.0032);
  renderReflections();
  // Only the main pass may rebuild shadows. Reflection passes temporarily
  // hide objects or substitute simpler geometry.

@@ -16,7 +16,7 @@ function syncHUD(){
  $('time').title='光线与天气（T 切换）';
  [...$('weatherOptions').children].forEach((el,i)=>{el.classList.toggle('on',i===tod);el.setAttribute('aria-pressed',i===tod)});
  [...$('levels').children].forEach((el,i)=>{el.classList.toggle('on',i===quality);el.setAttribute('aria-pressed',i===quality)});
- $('spec').textContent=['适合核显和手机。远景防闪已开启，停稳后补全细节。','最高约 410 万像素，开启远景防闪、动态光照和环境遮蔽。','最高 4K，开启远景防闪，增强阴影和倒影。摄影默认导出 4K。'][quality];
+ $('spec').textContent=['适合核显和手机。保留远处树冠，转向时抑制闪烁。','最高约 410 万像素，开启远景防闪、动态光照和环境遮蔽。','随窗口和负载调整，最高 4K。增强树冠、阴影和湖面倒影。摄影默认导出 4K。'][quality];
  if(quality&&!filmFX)$('spec').textContent+=' 当前设备改用基础光照。';
  $('film').innerHTML=icon(playing?'stop':'film')+(playing?'结束巡游':'电影巡游');
  $('film').classList.toggle('active',playing);
@@ -61,7 +61,7 @@ function updateHUD(){
   const now=performance.now();statCount++;
   if(now-statStart>750){
    const canvas=renderer.domElement;
-   const output=canvas.width===renderWidth?'':' → '+canvas.width+' × '+canvas.height;
+   const output=canvas.width===renderWidth&&canvas.height===renderHeight?'':' → '+canvas.width+' × '+canvas.height;
    $('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight+output+(adapterLabel?' · '+adapterLabel:'');
    statStart=now;statCount=0
   }

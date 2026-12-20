@@ -50,7 +50,13 @@ async function replay(preset){
  advance(13);
  const native=take(),lens=camera.projectionMatrix.clone();
  for(let i=0;i<240;i++)renderPace.tick(i*42);
- resizeView();advance();const transition=difference(native,take());
+ // Fine can remain supersampled even under load. Explicitly inject a
+ // reduced source for this reconstruction test, keeping the display grid.
+ function coarseView(){
+  resizeView();
+  if(renderWidth>=1920)setFrameSize(1920,1080,.8)
+ }
+ coarseView();advance();const transition=difference(native,take());
  advance(20);
  const image=take(),composite=renderer.domElement;
  const displayed=[composite.width,composite.height],input=[renderWidth,renderHeight];
@@ -77,7 +83,7 @@ async function replay(preset){
  const origin=yaw,step=2*Math.tan(camera.fov*Math.PI/360)/1080;
  const basePose=camera.matrixWorld.clone();
  function restart(distance,resize,wait){
-  yaw=origin;stability.reset();resizeView();
+  yaw=origin;stability.reset();coarseView();
   card.visible=distance>0;
   if(card.visible){
    card.position.set(-.11,.14,-3).multiplyScalar(distance/3).applyMatrix4(basePose);
@@ -111,14 +117,14 @@ async function replay(preset){
    restarts.push({distance,resized,wait,frames})
   }
  }
- yaw=origin;stability.reset();resizeView();advance();
+ yaw=origin;stability.reset();coarseView();advance();
  scene.remove(card);card.geometry.dispose();card.material.dispose();
  // The still pipeline shares its depth buffer with the film pass. Start a
  // small pan immediately after an off-size export, before a preview frame.
  let afterPhoto=null;
  if(filmFX){
   advance(21);shotInProgress=true;
-  try{setFrameSize(1152,648);render()}finally{shotInProgress=false;resizeView()}
+  try{setFrameSize(1152,648);render()}finally{shotInProgress=false;coarseView()}
   yaw=origin+step*.25;advance();
   const first=take();stability.reset();advance();
   afterPhoto=difference(first,take());

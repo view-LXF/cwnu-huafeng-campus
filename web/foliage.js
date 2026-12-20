@@ -252,7 +252,7 @@ const canopyLight=T.ShaderChunk.lights_lambert_pars_fragment.replace(
  float back=max(0.,-dot(geometryNormal,directLight.direction));
  float through=max(0.,-dot(geometryViewDir,directLight.direction));
  vec3 transmitted=vec3(.95,1.,.63)*(.12+.44*through*through*through)*back;
- vec3 irradiance=(vec3(.10+.90*dotNL)+transmitted)*directLight.color;`);
+ vec3 irradiance=(vec3(.139+.861*dotNL)+transmitted)*directLight.color;`);
 function canopyPaint(kind){
  const m=new T.MeshLambertMaterial({map:tiles.sprigs,side:T.DoubleSide,alphaTest:.43,
   alphaToCoverage:true,blending:T.NoBlending});
@@ -271,17 +271,21 @@ function canopyPaint(kind){
    .replace('#include <lights_lambert_pars_fragment>',canopyLight)
    .replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\n normal*=faceDirection;')
    .replace('#include <alphatest_fragment>',`
-    float width=clamp(.085+.52*fwidth(coverage),.125,.355);
-    diffuseColor.a=sampled?smoothstep(cut-width,cut+width,coverage):step(cut,coverage);
+    #if __VERSION__ >= 300
+     float width=clamp(.085+.52*fwidth(coverage),.125,.355);
+     diffuseColor.a=sampled?smoothstep(cut-width,cut+width,coverage):step(cut,coverage);
+    #else
+     diffuseColor.a=step(cut,coverage);
+    #endif
     if(diffuseColor.a<.015)discard;
     vec3 rgb=min(leaf.rgb/max(leaf.a,.02),vec3(1.));
     diffuseColor.rgb*=rgb*rgb*(.73+.27*rgb);
     float value=dot(diffuseColor.rgb,vec3(.25,.65,.10));
     if(species>3.5)diffuseColor.rgb=value*vec3(1.72,.495,.66);
     else if(species>2.5)diffuseColor.rgb=value*vec3(1.54,.66,.21);
-    else diffuseColor.rgb=mix(diffuseColor.rgb,vec3(value),.12);
-    float openSky=.61*growing.x+.39*growing.y;
-    diffuseColor.rgb*=mix(vec3(.39,.49,.56),vec3(1.28,1.22,1.10),openSky);
+    else diffuseColor.rgb=mix(diffuseColor.rgb,vec3(value),.17);
+    float openSky=clamp(.61*growing.x+.39*growing.y,0.,1.);
+    diffuseColor.rgb*=mix(vec3(.51,.59,.64),vec3(1.26,1.19,1.08),openSky);
     diffuseColor.rgb*=isCluster?1.04:1.12;
    `)
  };

@@ -385,6 +385,10 @@ function treeRange(bake=false){
  const trim=!bake&&level===0,changed=standQuality7!==level||trim!==standTrim7;
  const bands=standBands7[level];
  foliageEye.value.copy(p);foliageBands.value.fromArray(bands);
+ if(changed&&!bake&&standQuality7>=0){
+  lastShadow.x=1e5;lastLake=lastGymLight7=-1;
+  if(campusSun.visible)campusSun.shadow.needsUpdate=true
+ }
  // Keep all nearby blockers, including trees outside the main view that
  // may appear in a mirror. Farther out, include a margin for fast pans.
  const half=trim?Math.atan(Math.hypot(1,camera.aspect)*Math.tan(camera.fov*Math.PI/360)):0;

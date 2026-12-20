@@ -26,7 +26,7 @@ function createStability(film){
  const transform={value:new T.Matrix4()},previous=new T.Matrix4(),vp=new T.Matrix4();
  const u={
   now:{value:current.texture},dep:{value:sceneTarget.depthTexture},prior:{value:null},
-  state:{value:new T.Vector4()},mapping:transform,px,raster,shift,up:{value:false},exposure:{value:1}
+  state:{value:new T.Vector4()},mapping:transform,px,raster,shift,baseline:{value:0},up:{value:false},exposure:{value:1}
  };
  function pass(uniforms,fragmentShader){
   return new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,depthWrite:false,depthTest:false,toneMapped:false})
@@ -57,6 +57,7 @@ function createStability(film){
   uniform bool up;
   uniform vec2 spatial[16];
   uniform mat4 mapping;
+  uniform float baseline;
   uniform vec4 state;
   ${view}
   // Five bilinear taps approximate a separable cubic reconstruction without
@@ -121,10 +122,15 @@ function createStability(film){
     }
     gl_FragColor=vec4(c,exposed);return;
    }
-   vec4 old=mapping*vec4(coord*2.-1.,depth*2.-1.,1.);
+   // Clear depth is the rotating sky. Reproject the world direction
+   // (homogeneous w = 0), not a finite point on the camera's far plane.
+   bool sky=depth==1.;
+   float ndc=sky?1.+2.*state.x/(state.y-state.x):depth*2.-1.;
+   vec4 old=mapping*vec4(coord*2.-1.,ndc,1.);
    vec2 q=old.xy/max(old.w,.0001)*.5+.5;
    vec2 border=min(q,1.-q);
-   if(state.z>0.&&old.w>0.&&min(border.x,border.y)>0.){
+   bool inDepth=sky||state.w>0.||abs(old.z)<=old.w;
+   if(state.z>0.&&inDepth&&old.w>0.&&min(border.x,border.y)>0.){
     float front;
     vec4 stored=reproject(q,front);
     vec3 l=texture2D(now,uv-vec2(raster.x,0.)).rgb,r=texture2D(now,uv+vec2(raster.x,0.)).rgb;
@@ -135,7 +141,7 @@ function createStability(film){
     float v=length((q-coord)/px);
     float range=max(span.r,max(span.g,span.b));
     float change=max(abs(c.r-stored.r),max(abs(c.g-stored.g),abs(c.b-stored.b)));
-    float expected=code(z*old.w);
+    float expected=sky?code(state.y):code(z*old.w);
     float miss=abs(stored.a-expected);
     float disocclusion=smoothstep(.006,.031,miss);
     float nearField=1.-smoothstep(9.,38.,z);
@@ -145,6 +151,15 @@ function createStability(film){
     float expand=up?(.09+.18*range)*(1.-.92*max(travel,nearField)):
      ${desktop?'.012+.045*range':'(.082+.17*range)*(1.-.89*max(travel,nearField))'};
     vec3 oldColor=clamp(stored.rgb,lo-expand,hi+expand);
+    // During a turn, a pixel on a distant leaf can alternate between
+    // canopy and sky, even when the same world ray stays visible. Trust
+    // history only inside the current colour envelope, far from nearby
+    // silhouettes. Baseline measures translation in focal-length pixels.
+    vec3 excess=abs(stored.rgb-clamp(stored.rgb,lo,hi));
+    float beyond=max(excess.x,max(excess.y,excess.z));
+    float overlap=travel*smoothstep(.30,.43,min(expected,front));
+    overlap*=(1.-smoothstep(.12,1.7,baseline/max(z,1.)))*(1.-smoothstep(.022,.124,beyond));
+    disocclusion*=1.-.93*overlap;
     float moving=travel*(.12+.26*nearField)+nearField*.17;
     float reject=${desktop?
      'disocclusion*(.31+.6*travel)+.21*smoothstep(.16,.53,change)':
@@ -180,7 +195,10 @@ function createStability(film){
      float confidence=kernel(p);
      keep=mix(keep,min(.994,keep+.122),1.-confidence);
      keep*=1.-.65*travel*disocclusion;
-     c=mix(fetchView(coord-shift*raster),c,(.89+.11*confidence)*(1.-.82*travel));
+     // Keep the closest subpixel samples sharp on a fast pan without
+     // magnifying low-confidence taps at a branch or window edge.
+     float centre=mix(.89+.11*confidence,.17+.53*confidence,travel);
+     c=mix(fetchView(coord-shift*raster),c,centre);
     }
     // Reuse the five reconstruction samples to catch the edge of a
     // departing foreground object even if the central depth missed it.
@@ -347,6 +365,7 @@ function createStability(film){
   const feedback=u.up.value?.90:desktop?.844:.895;
   const keep=reset||locked?0:stationary?still/(still+1):feedback;
   u.state.value.set(camera.near,camera.far,keep,still);
+  u.baseline.value=.5*h*lens.elements[5]*Math.sqrt(moved);
   u.exposure.value=renderer.toneMappingExposure;
   transform.value.copy(vp).invert().premultiply(previous);
   u.prior.value=valid?history.texture:current.texture;

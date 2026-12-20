@@ -57,6 +57,11 @@ async function checkGeometry(){
 }
 
 function checkTrees(){
+ // Frozen export intentionally selects photographic detail. Test live
+ // residency in a synchronous task, with no animation callback in between.
+ const wasFrozen=frozen;frozen=false;
+ try{return checkLive()}finally{frozen=wasFrozen}
+ function checkLive(){
  const N=groveRows.length;
  let views=0,verified=0,hidden=0;
  for(const q of [0,1,2]){
@@ -91,7 +96,9 @@ function checkTrees(){
    views++
   }
  }
+ if(!hidden)throw Error('Never exercised interactive tree culling');
  return {views,trees:N,verified,hidden}
+ }
 }
 
 async function main(){
