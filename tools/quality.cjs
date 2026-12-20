@@ -31,12 +31,17 @@ async function check(browser,backend){
   assert(await page.evaluate(()=>window.ready),errors.join('\n')||'Viewer failed');
   const rows=await page.evaluate(()=>{
    frozen=true;
+   const gl=renderer.getContext(),gl2=renderer.capabilities.isWebGL2;
+   const first=gl.getError();
+   if(first!==gl.NO_ERROR)throw Error('Startup GL error '+first);
+   if([bank6,crown11,noise].some(tex=>tex.format!==(gl2?T.RedFormat:T.LuminanceFormat))||
+      baseHeight.format!==(gl2?T.RGFormat:T.LuminanceAlphaFormat))throw Error('Unsupported texture format');
    return [1,0,2,1].map((level,i)=>{
     if(i)setQuality(level);
     frame(0);
-    const gl=renderer.getContext();
-    if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR)throw Error('WebGL draw failed at level '+level);
-    return {level,gl2:renderer.capabilities.isWebGL2,stable:!!stability,hdr:!!filmFX,text:$('spec').textContent}
+    const error=gl.getError();
+    if(gl.isContextLost()||error!==gl.NO_ERROR)throw Error('Level '+level+', GL error '+error);
+    return {level,gl2,stable:!!stability,hdr:!!filmFX,text:$('spec').textContent}
    })
   });
   console.log('QUALITY',backend,JSON.stringify(rows));
@@ -50,7 +55,8 @@ async function check(browser,backend){
    assert.equal(text.includes('环境光遮蔽'),hdr)
   }
   assert.deepEqual(errors,[])
- }finally{await page.close()}
+ }catch(e){console.error(backend,errors.slice(0,3));throw e}
+ finally{await page.close()}
 }
 (async()=>{
  const browser=await openViewer();

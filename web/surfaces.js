@@ -432,6 +432,9 @@ function terrainVariant(k,base){
 function plasterVariant(k,base){
  if(groundVariants.has(k))return groundVariants.get(k);
  const m=new T.MeshLambertMaterial({color:base.color,side:T.DoubleSide});
+ // Unlike the Standard material, Lambert does not request the extension
+ // for the surface normal and antialiased mortar under WebGL 1.
+ if(!renderer.capabilities.isWebGL2)m.extensions={derivatives:true};
  m.onBeforeCompile=s=>{
   Object.assign(s.uniforms,{stone:{value:tiles.wall},wear:{value:noise},weather:weatherUniform});
   s.vertexShader='varying vec3 wallPos;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n wallPos=position;');

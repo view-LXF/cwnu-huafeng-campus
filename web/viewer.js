@@ -699,7 +699,7 @@ function gymMaterial7(s,k){
   s.fragmentShader='uniform sampler2D gymImage7; uniform mat4 gymMatrix7; uniform float gymSide7;\n'+s.fragmentShader;
   s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
   vec2 panel7=vec2(dot(wp.xz-vec2(447.643,131.763),vec2(.998896,-.046983))/1.169,(wp.y-9.)/1.49);
-  vec2 jitter7=texture2D(pattern,(floor(panel7)+.5)/512.).rg-.5;
+  vec2 jitter7=vec2(texture2D(pattern,(floor(panel7)+.5)/512.).r,0.)-.5;
   vec2 warp7=(fract(panel7)-.5)*.0017+jitter7*.009;
   vec4 q7=gymMatrix7*vec4(wp,1.);
   vec2 uv7=q7.xy/max(.001,q7.w)*.5+.5+warp7;
@@ -851,7 +851,12 @@ function material(k){
    vec2 tileUV=norm.y>.56?wp.xz:(norm.x>norm.z?wp.zy:wp.xy);
    vec2 panelPos=tileUV;tileUV*=${land?'.034':surface==='roof'?'.16':surface==='wall'?'.536':'.24'};
    vec2 gridPos=(wp.xz+vec2(1002.,1402.))/vec2(2404.,2204.);
-   float elevation=dot(texture2D(baseHeight,gridPos).rg,vec2(652.8,2.55))-327.68;
+   #if __VERSION__ >= 300
+    vec2 heightBytes=texture2D(baseHeight,gridPos).rg;
+   #else
+    vec2 heightBytes=texture2D(baseHeight,gridPos).ra;
+   #endif
+   float elevation=dot(heightBytes,vec2(652.8,2.55))-327.68;
    float clearance=abs(wp.y-elevation);
    float contact=texture2D(soilMap,(wp.xz+vec2(1000.,1400.))/2400.).r;
    diffuseColor.rgb*=1.-(1.-contact)*(1.-smoothstep(.35,3.9,clearance))*.81;
@@ -2983,7 +2988,15 @@ async function start(){
  sun=new T.DirectionalLight();scene.add(sun,sun.target);sun.castShadow=true;
  setupCampusSun();
  sun.shadow.mapSize.set(3072,3072);sun.shadow.radius=2.05;sun.shadow.normalBias=.028;sun.shadow.bias=-.000012;sun.shadow.autoUpdate=false;
- noise=noiseTexture();await loadImages();makeLampField();
+ noise=noiseTexture();
+ if(!renderer.capabilities.isWebGL2){
+  // Preserve the packed bytes before their first upload. WebGL 1
+  // exposes single-channel masks as luminance, and the low height
+  // byte as alpha instead of green. All filters stay unchanged.
+  for(const mask of [noise,bank6,crown11])mask.format=T.LuminanceFormat;
+  baseHeight.format=T.LuminanceAlphaFormat
+ }
+ await loadImages();makeLampField();
  await progress('建立西河与西山的三维场景…');
  for(let [k,n] of D.chunks){
   const ar=await data.positions(n);
