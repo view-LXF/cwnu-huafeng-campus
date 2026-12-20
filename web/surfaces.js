@@ -370,14 +370,15 @@ function stoneFinish(s,k,inject,stone,boulder){
    }`)
  }
 }
-function enhanceBark(s){
+function enhanceBark(s,twigLimit=null){
  s.uniforms.barkTex={value:tiles.bark};s.uniforms.barkMicro={value:tiles.barkN};
- plantShader(s,false);s.uniforms.moisture=weatherUniform;
- s.vertexShader='varying vec4 treeP;\n'+s.vertexShader.replace('#include <project_vertex>',`
-  treeP=vec4(position,position.y*length(instanceMatrix[1].xyz));
+ plantShader(s,false,twigLimit);s.uniforms.moisture=weatherUniform;
+ s.vertexShader='attribute vec3 barkPath;varying vec4 treeP;\n'+s.vertexShader.replace('#include <project_vertex>',`
+  float treeHeight=length(instanceMatrix[1].xyz);
+  treeP=vec4(barkPath.x,barkPath.z*treeHeight,barkPath.y,position.y*treeHeight);
   #include <project_vertex>`);
  s.fragmentShader='uniform sampler2D barkTex,barkMicro;varying vec4 treeP;uniform vec4 moisture;\n'+s.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-   vec2 barkUV=vec2(atan(treeP.z,treeP.x)*.15915494+.5,treeP.w*.64);
+   vec2 barkUV=vec2(atan(treeP.z,treeP.x+.000001)*.15915494+.5,treeP.y*.64);
    #if __VERSION__ >= 300
    vec2 across=dFdx(barkUV),along=dFdy(barkUV);
    across.x-=round(across.x);along.x-=round(along.x);

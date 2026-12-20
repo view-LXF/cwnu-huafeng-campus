@@ -1100,29 +1100,24 @@ let seed=281;function rnd(){return(seed=seed*16807%2147483647)/2147483647}
 // Detail layers for nearby stands. Parent matrices come from the original grove,
 // including its thinning pass, so the new branches never plant additional trees.
 const woody7=[],lastStand7=new V(1e6,1e6,1e6);
-let meadow7;
-function standDetail7(k,rows,m,wm){
+let meadow7,lastTwigQuality=-1;
+function standDetail7(k,rows,wm){
  let state=729+17*k;
  function rand(){state=(Math.imul(1664525,state)+1013904223)>>>0;return state/4294967296}
- const a=[],uv=[],n=[],wood=[];
- function tapered(x,y,r,t,s=5){
-  const d=y.clone().sub(x).normalize(),i=d.clone().cross(new V(0,0,1)).normalize(),j=i.clone().cross(d);
-  function rim(p,w,q){return p.clone().addScaledVector(i,w*Math.cos(q*6.283185/s)).addScaledVector(j,w*Math.sin(q*6.283185/s)).toArray()}
-  for(let f=0;f<s;f++){
-   const A=rim(x,r,f),B=rim(x,r,f+1),C=rim(y,t,f+1),D=rim(y,t,f);
-   wood.push(...A,...B,...C,...A,...C,...D)
-  }
- }
+ const a=[],uv=[],n=[],anchors=[],wood=limbSurface(true);
+ function tapered(x,y,r,t,s){wood.tube([x,y],[r,t],s)}
  function fan(P,ang,sz,tilt){
   const F=new V(Math.cos(ang),0,Math.sin(ang)),Q=new V(-F.z,0,F.x);
   const up=F.clone().multiplyScalar(Math.cos(tilt));up.y=Math.sin(tilt);
+  const stem=P.clone().addScaledVector(up,-.045*sz);
+  stem.y-=.045*sz*(.14-.13*.5);
   const N=F.clone().multiplyScalar(.64);N.y=.77;
   const sprig=k===1?3:Math.floor(rand()*3);
   for(const [u,v] of [[-1,0],[1,0],[0,.5],[1,0],[1,1],[0,.5],[1,1],[-1,1],[0,.5],[-1,1],[-1,0],[0,.5]]){
-   const p=P.clone().addScaledVector(up,v*sz).addScaledVector(Q,u*sz*.43);
+   const p=stem.clone().addScaledVector(up,v*sz).addScaledVector(Q,u*sz*.43);
    p.y+=sz*v*(.14-.127*u*u-.13*v);
    const lean13=N.clone().addScaledVector(Q,u*.45).addScaledVector(F,.39*(v-.42)).normalize();
-   a.push(...p.toArray());sprigUV(uv,sprig,.5+.5*u,v);n.push(...lean13.toArray())
+   a.push(...p.toArray());sprigUV(uv,sprig,.5+.5*u,v);n.push(...lean13.toArray());anchors.push(P.x,P.y,P.z,0)
   }
  }
  const pine=k===1;
@@ -1135,7 +1130,7 @@ function standDetail7(k,rows,m,wm){
   knot.y+=(rand()-.5)*.059;
   const tip=knot.clone().addScaledVector(arm,pine?.033:.050+rand()*.043);tip.y+=.039+rand()*.075;
   tip.addScaledVector(new V(-arm.z,0,arm.x),.082*(rand()-.5));
-  tapered(pivot,knot,.0058,.0038,5);tapered(knot,tip,.0038,.0023,4);
+  wood.tube([pivot,knot,tip],[.0058,.0038,.0023],5);
   for(let j=0;j<3;j++){
    const theta=angle+(j-1)*.77+(rand()-.5)*.34;
    const shoot=new V(Math.cos(theta),0,Math.sin(theta));
@@ -1153,13 +1148,16 @@ function standDetail7(k,rows,m,wm){
   const a=i*1.047+rand()*.5,root=.029+.019*rand();
   tapered(new V(0,.018+rand()*.007,0),new V(.86*root*Math.cos(a),-.004,.86*root*Math.sin(a)),.009,.0018,6)
  }
- const leaves=new T.BufferGeometry(),limbs=new T.BufferGeometry();
+ const leaves=new T.BufferGeometry();
+ leaves.setAttribute('shoot',new T.Float32BufferAttribute(anchors,4));
  leaves.setAttribute('position',new T.Float32BufferAttribute(a,3));
  leaves.setAttribute('normal',new T.Float32BufferAttribute(n,3));
  leaves.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
- limbs.setAttribute('position',new T.Float32BufferAttribute(wood,3));limbs.computeVertexNormals();
- const paint=canopyPaint(k);
- const twigs=new T.InstancedMesh(crownFans7(leaves),paint,220),branches=new T.InstancedMesh(standMesh7(limbs,6,[0,1,2,5],[0,1,2,0,2,3]),wm,220);
+ const reach={value:54},paint=canopyPaint(k,reach),twigBark=wm.clone();
+ twigBark.defines={...twigBark.defines,LOCAL_TWIG:1};
+ twigBark.onBeforeCompile=s=>{enhanceBark(s,reach);receiveCampusShadow(s)};
+ const twigs=new T.InstancedMesh(crownFans7(leaves),paint,220);
+ const branches=new T.InstancedMesh(wood.geometry(),twigBark,220);
  for(const obj of [twigs,branches]){
   obj.receiveShadow=true;obj.castShadow=false;obj.frustumCulled=false;obj.count=0;obj.visible=false;
   obj.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(obj)
@@ -1172,7 +1170,7 @@ function standDetail7(k,rows,m,wm){
   if(!cells.has(key))cells.set(key,[]);
   cells.get(key).push(q)
  }
- woody7.push({twigs,branches,rows,cells,near:[]})
+ woody7.push({twigs,branches,reach,cells,near:[],assigned:[]})
 }
 function blades7(){
  const g=new T.BufferGeometry(),v=[],c=[],ix=[];
@@ -1319,30 +1317,38 @@ function updateBlades7(){
 const branchMat7=new T.Matrix4(),branchTint7=new T.Color();
 function updateNature7(){
  updateBlades7();
- if(pos.distanceToSquared(lastStand7)<49)return;
- lastStand7.copy(pos);
- const cx=Math.floor(pos.x/54),cz=Math.floor(pos.z/54);
- for(const {twigs,branches,near,cells} of woody7){
+ const eye=camera.position,level=studioOpen||shotInProgress||frozen?2:quality;
+ if(lastTwigQuality===level&&eye.distanceToSquared(lastStand7)<.01)return;
+ lastStand7.copy(eye);lastTwigQuality=level;
+ const cx=Math.floor(eye.x/54),cz=Math.floor(eye.z/54);
+ for(const {twigs,branches,near,cells,assigned,reach} of woody7){
   near.length=0;
   for(let x=cx-1;x<=cx+1;x++)for(let z=cz-1;z<=cz+1;z++){
    const rows=cells.get(x*256+z);
    if(!rows)continue;
    for(const q of rows){
-    const d=(q.x-pos.x)**2+(q.y-pos.y)**2+(q.z-pos.z)**2;
+    const d=(q.x-eye.x)**2+(q.y-eye.y)**2+(q.z-eye.z)**2;
     if(d<54**2){q.dist=d;near.push(q)}
    }
   }
-  const limit=quality===0?16:220;
+  // The next excluded distance is continuous even when two trees swap
+  // rank. Fade to zero before that boundary, leaving room for eye motion
+  // between updates. Only the small local pool ever needs sorting.
+  const limit=level===0?16:220;
   if(near.length>limit)near.sort((a,b)=>a.dist-b.dist);
+  reach.value=Math.max(.1,(near.length>limit?Math.sqrt(near[limit].dist):54)-.25);
   const n=Math.min(limit,near.length);
+  let dirty=false;
   twigs.visible=branches.visible=n>0;twigs.count=branches.count=n;
   for(let j=0;j<n;j++){
+   if(assigned[j]===near[j])continue;
+   assigned[j]=near[j];dirty=true;
    const {source,stem,i}=near[j];
    source.getMatrixAt(i,branchMat7);source.getColorAt(i,branchTint7);
    twigs.setMatrixAt(j,branchMat7);twigs.setColorAt(j,branchTint7.multiplyScalar(.86));
    stem.getColorAt(i,branchTint7);branches.setColorAt(j,branchTint7)
   }
-  if(n)for(const a of [twigs.instanceMatrix,twigs.instanceColor,branches.instanceColor]){
+  if(dirty)for(const a of [twigs.instanceMatrix,twigs.instanceColor,branches.instanceColor]){
    a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true
   }
  }
@@ -1382,7 +1388,7 @@ function grove(){
     const w=.77+width*.41;
     tmp.rotation.y=r;tmp.position.set(x,y-.075,z);tmp.scale.set(h*w*(.93+.16*Math.sin(x*.131+z*.1)),h*(.973+.032*Math.cos(x)),h*(.814+depth*.356));tmp.updateMatrix();
     a.setMatrixAt(i,tmp.matrix);wood.setMatrixAt(i,tmp.matrix);
-    if(h>4.5&&x> -565&&x<940&&z> -1170&&z<551)near7.push({x,y,z,source:a,stem:wood,i,dist:0});
+    if(h>4.5&&x> -565&&x<940&&z> -1170&&z<551)near7.push({x,y:tmp.position.y+4,z,source:a,stem:wood,i,dist:0});
     const b=.566+brightness*.452,t=tint-.448+.186*Math.cos(x*.16+z*.21);
     const grove12=.5+.5*Math.sin(x*.081+.57*Math.sin(z*.19)+z*.047);
     a.setColorAt(i,color.setRGB(b*(.91+t*.396+grove12*.18),b*(.89+.087*grove12),b*(1.068-t*.275)));
@@ -1390,7 +1396,7 @@ function grove(){
    registerStand(a,wood,k)
   }
 
-  if(near7.length)standDetail7(k,near7,m,wm);foliage.push(m);
+  if(near7.length)standDetail7(k,near7,wm);foliage.push(m);
  }
 }
 function soilOcclusion(){

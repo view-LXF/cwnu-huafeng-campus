@@ -38,47 +38,110 @@ function prepareLeafMaps(){
   }
   g.restore()
  }
- tiles.boughs=new T.CanvasTexture(atlas);
+ // Filter clustered leaves in linear light. Associate colour before
+ // generating mip levels so a bright leaf next to a gap stays bright.
+ const bytes=g.getImageData(0,0,side*2,side*2).data;
+ const texels=new Uint8Array(bytes.length),lut=new Float32Array(256);
+ for(let i=0;i<256;i++){
+  const c=i/255;
+  lut[i]=c<=.04045?c/12.92:((c+.055)/1.055)**2.4
+ }
+ for(let y=0;y<2*side;y++){
+  const row=y*side*8,flipped=(2*side-y-1)*side*8;
+  for(let x=0;x<side*8;x+=4){
+   const i=row+x,j=flipped+x,a=bytes[i+3];
+   for(let c=0;c<3;c++)texels[j+c]=Math.round(lut[bytes[i+c]]*a);
+   texels[j+3]=a
+  }
+ }
+ tiles.boughs=new T.DataTexture(texels,side*2,side*2);
+ tiles.boughs.generateMipmaps=true;tiles.boughs.magFilter=T.LinearFilter;
  for(const map of [source,tiles.boughs]){
-  // Average associated colour and coverage together in the mip chain.
-  // Undo association before converting to linear light in the shader.
-  map.colorSpace=T.NoColorSpace;map.premultiplyAlpha=true;
+  map.colorSpace=T.NoColorSpace;map.premultiplyAlpha=map===source;
   map.wrapS=map.wrapT=T.ClampToEdgeWrapping;
   map.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),compactGPU?2:4);
   map.minFilter=T.LinearMipmapLinearFilter;map.needsUpdate=true
  }
 }
+// Sweep one indexed ring through each joint. The same ring is used on
+// both sides of an elbow. Bark follows the arc length around the bend.
+function limbSurface(detail=false){
+ const xyz=[],normals=[],grain=[],axisPoints=[],indices=[];
+ function point(p,n,radial,t,centre){
+  const id=xyz.length/3;
+  xyz.push(p.x,p.y,p.z);normals.push(n.x,n.y,n.z);
+  grain.push(radial.x,radial.y,t);
+  if(detail)axisPoints.push(centre.x,centre.y,centre.z);
+  return id
+ }
+ function join(a,b){
+  for(let i=0;i<a.length;i++){
+   const j=(i+1)%a.length;
+   indices.push(a[i],a[j],b[i],b[i],a[j],b[j])
+  }
+ }
+ function cap(ring,n,centre){
+  const start=xyz.length/3;
+  for(const id of ring){
+   const p=3*id;
+   point(new V().fromArray(xyz,p),n,{x:grain[p],y:grain[p+1]},grain[p+2],centre)
+  }
+  for(let i=1;i<ring.length-1;i++)indices.push(start,start+i,start+i+1)
+ }
+ function tube(path,radii,sides){
+  let ring,u,t=path[0].y;
+  for(let j=0;j<path.length;j++){
+   if(j)t+=path[j].distanceTo(path[j-1]);
+   const lo=Math.max(j-1,0),hi=Math.min(j+1,path.length-1);
+   const axis=path[hi].clone().sub(path[lo]);
+   const slope=(radii[lo]-radii[hi])/axis.length();
+   axis.normalize();
+   // Transport the radial axis into the next section's tangent plane.
+   if(!u)u=Math.abs(axis.z)<.9?new V(0,0,1):new V(1,0,0);
+   u.addScaledVector(axis,-u.dot(axis)).normalize();
+   const v=axis.clone().cross(u),next=[];
+   for(let i=0;i<sides;i++){
+    const a=i*2*Math.PI/sides,x=Math.cos(a),y=Math.sin(a);
+    const radial=u.clone().multiplyScalar(x).addScaledVector(v,y);
+    const p=path[j].clone().addScaledVector(radial,radii[j]);
+    next.push(point(p,radial.addScaledVector(axis,slope).normalize(),{x,y},t,path[j]))
+   }
+   if(ring)join(ring,next);
+   ring=next;
+   // The other end starts inside its parent.
+   if(j===path.length-1)cap(ring,axis,path[j])
+  }
+ }
+ function geometry(){
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
+  g.setAttribute('barkPath',new T.Float32BufferAttribute(grain,3));
+  if(detail)g.setAttribute('twigAxis',new T.Float32BufferAttribute(axisPoints,3));
+  g.setIndex(indices);g.computeBoundingSphere();return g
+ }
+ return {point,join,cap,tube,geometry}
+}
 function crownGeometry(kind){
  const pine=kind===1,shrub=kind===4,random=seeded(7397+kind*47);
- const p=[],uv=[],normal=[],wood=[],barkNormals=[],tips=[],shoots=[];
- function branch(a,b,r0,r1,sides){
-  const axis=b.clone().sub(a).normalize(),u=axis.clone().cross(new V(0,0,1)).normalize(),v=axis.clone().cross(u);
-  function edge(o,r,i){
-   const angle=i*2*Math.PI/sides;
-   const n=u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(v,Math.sin(angle));
-   wood.push(...o.clone().addScaledVector(n,r).toArray());barkNormals.push(...n.toArray())
-  }
-  for(let i=0;i<sides;i++){
-   edge(a,r0,i);edge(a,r0,i+1);edge(b,r1,i);
-   edge(b,r1,i);edge(a,r0,i+1);edge(b,r1,i+1)
-  }
- }
- // Retain a low-cost stem at distance. Up close, share the exact rings
- // through the flared foot and taper into the crown.
- branch(new V(0,-.07,0),new V(0,pine?.96:.78,0),.017,.005,7);
- const pole=wood.splice(0),poleNormals=barkNormals.splice(0);
+ const p=[],uv=[],normal=[],tips=[],shoots=[];
+ const pole=limbSurface(),wood=limbSurface();
+ pole.tube([new V(0,-.07,0),new V(0,pine?.96:.78,0)],[.017,.005],7);
  const profile=[[-.065,.026],[.009,.0204],[.041,.0168],[.095,.0157],[.216,.0143],
   [.344,.0124],[.475,.0101],[.603,.0079],[.715,.0059],[pine?.96:.803,.0025]];
- function trunk(j,i){
-  const [y,r]=profile[j],a=i*Math.PI/6;
-  const n=new V(Math.cos(a),j<3?.19:.02,-Math.sin(a)).normalize();
-  const radius=r*(1.+(.048+.092*(j<3))*Math.cos(5*a+y*6.)+.035*Math.sin(3*a+y*41.));
-  wood.push(n.x*radius,y,n.z*radius);barkNormals.push(...n.toArray())
+ let stemRing;
+ for(const [j,[y,r]] of profile.entries()){
+  const next=[];
+  for(let i=0;i<12;i++){
+   const a=i*Math.PI/6,x=Math.cos(a),z=-Math.sin(a);
+   const n=new V(x,j<3?.19:.02,z).normalize();
+   const radius=r*(1.+(.048+.092*(j<3))*Math.cos(5*a+y*6.)+.035*Math.sin(3*a+y*41.));
+   next.push(wood.point(new V(n.x*radius,y,n.z*radius),n,{x,y:z},y))
+  }
+  if(stemRing)wood.join(stemRing,next);
+  stemRing=next
  }
- for(let j=0;j<profile.length-1;j++)for(let i=0;i<12;i++){
-  trunk(j,i);trunk(j,i+1);trunk(j+1,i);
-  trunk(j+1,i);trunk(j,i+1);trunk(j+1,i+1)
- }
+ wood.cap(stemRing,new V(0,1,0));
  const arms=pine?18:15;
  for(let i=0;i<arms;i++){
   const t=i/(arms-1),theta=i*2.39996+kind+random()*.3;
@@ -95,16 +158,14 @@ function crownGeometry(kind){
   const elbow=base.clone().lerp(joint,.47).addScaledVector(cross,.023*(random()-.5));
   elbow.y-=random()*.016;
   const radius=pine?.005:.0085-.0039*t;
-  branch(base,elbow,radius,.77*radius,5);
-  branch(elbow,joint,.79*radius,.0039,5);
-  branch(joint,end,.004,.0028,4);
+  wood.tube([base,elbow,joint,end],[radius,.78*radius,.00395,.0028],5);
   for(let j=0;j<4;j++){
    const angle=theta+(j-1.5)*.71+(random()-.5)*.52;
    const dir=new V(Math.cos(angle),0,Math.sin(angle));
    const start=j===1?joint:end;
    const root=start.clone().addScaledVector(dir,spread*(.12+.22*random()));
    root.y+=.012+random()*(pine?.025:.049);
-   branch(start,root,.0032,.00095,3);
+   wood.tube([start,root],[.0027,.00095],3);
    const length=(pine?.188-.078*t:.175+.055*random())*(.85+random()*.32);
    const lift=pine?-.28+.78*random():.26+.94*random()+t*.29;
    tips.push({root,dir,length,lift})
@@ -122,7 +183,16 @@ function crownGeometry(kind){
   for(const [x,y] of [[-1,0],[1,0],[0,.5],[1,0],[1,1],[0,.5],[1,1],[-1,1],[0,.5],[-1,1],[-1,0],[0,.5]]){
    const v=root.clone().addScaledVector(axis,length*(y-.045)).addScaledVector(across,width*x);
    v.addScaledVector(outward,bend*length*(1-x*x));
-   if(!cluster)v.y-=y*y*length*.129;
+   if(!cluster){
+    v.y-=y*y*length*.129;
+    // The stem in a sprig scan starts at (0,.045). Its barycentric
+    // weight on the bowed centre is .09. Anchor that exact point
+    // without moving the upper contour or adding a vertex.
+    if(!y){
+     v.addScaledVector(outward,-bend*length*.09/.91);
+     v.y+=.25*.129*length*.09/.91
+    }
+   }
    const n=new V(v.x,.073+(v.y-centre)*.97,v.z);
    n.addScaledVector(across,.058*x).addScaledVector(axis,.077*(y-.4)).normalize();
    p.push(...v.toArray());normal.push(...n.toArray());sprigUV(uv,cell,.5+.5*x,y,cluster);
@@ -170,8 +240,8 @@ function crownGeometry(kind){
  const geometry=(xyz,normals)=>new T.BufferGeometry()
   .setAttribute('position',new T.Float32BufferAttribute(xyz,3))
   .setAttribute('normal',new T.Float32BufferAttribute(normals,3));
- const trunkMesh=geometry(wood,barkNormals);
- trunkMesh.userData.pole=geometry(pole,poleNormals);
+ const trunkMesh=wood.geometry();
+ trunkMesh.userData.pole=pole.geometry();
  const leaves=geometry(p,normal).setAttribute('uv',new T.Float32BufferAttribute(uv,2))
   .setAttribute('shoot',new T.Float32BufferAttribute(shoots,4));
  leaves.userData.ends=ends;
@@ -185,15 +255,18 @@ const plantUniforms=`
  uniform vec3 foliageEye;
  uniform vec3 foliageBands;
  uniform float clock;`;
+const treeRangeGLSL=`
+ float viewRange=length(instanceMatrix[3].xyz+vec3(0.,4.,0.)-foliageEye);`;
 const treeBend=`
- vec3 trunkCentre=instanceMatrix[3].xyz+vec3(0.,4.,0.);
- float viewRange=length(trunkCentre-foliageEye);
  float phase=dot(instanceMatrix[3].xz,vec2(.668,.0971));
  float edge=smoothstep(.048,.326,length(transformed.xz));
  float height=smoothstep(.12,.95,transformed.y);
  float wind=1.-smoothstep(39.,156.,viewRange);
- float wave=wind*sin(1.48*clock+phase+transformed.x*6.+transformed.y);
- float breeze=wind*sin(2.72*clock+phase+transformed.z*18.+transformed.x*9.);
+ float wave=0.,breeze=0.;
+ if(wind>0.){
+  wave=wind*sin(1.48*clock+phase+transformed.x*6.+transformed.y);
+  breeze=wind*sin(2.72*clock+phase+transformed.z*18.+transformed.x*9.);
+ }
  float root=smoothstep(-.012,.23,transformed.y);
  vec3 rest=transformed;
  transformed.xz*=.98+.079*sin(phase*2.91)+.111*edge*sin(phase*.73+rest.y*13.+rest.z*5.);
@@ -204,8 +277,7 @@ const treeBend=`
 const shootGrowth=`
  if(shoot.w>.5){
   float stopAt=(shoot.w>2.5?foliageBands.z:shoot.w>1.5?foliageBands.y:foliageBands.x)-10.;
-  float d=length(instanceMatrix[3].xyz+vec3(0.,4.,0.)-foliageEye);
-  transformed=mix(transformed,shoot.xyz,smoothstep(.70*stopAt,stopAt,d));
+  transformed=mix(transformed,shoot.xyz,smoothstep(.70*stopAt,stopAt,viewRange));
  }`;
 const leafSample=`
  bool isCluster=vMapUv.x>1.5;
@@ -223,11 +295,21 @@ const leafSample=`
  float cut=isCluster?.40:.43;
  float coverage=leaf.a*(1.-smoothstep(.468,.50,max(uvEdge.x,uvEdge.y)));
  diffuseColor.a=coverage;`;
-function plantShader(s,leaves){
+function plantShader(s,leaves,twigLimit=null){
  Object.assign(s.uniforms,{foliageEye,foliageBands,clock});
- s.vertexShader=plantUniforms+'\n'+(leaves?'attribute vec4 shoot;\n':'')+
+ let attributes=leaves?'attribute vec4 shoot;\n':'',growth=leaves?shootGrowth:'';
+ if(twigLimit){
+  s.uniforms.twigLimit=twigLimit;
+  attributes+='uniform float twigLimit;\n';
+  if(!leaves)attributes+='attribute vec3 twigAxis;\n';
+  // Fold the leaves towards the petiole and collapse each wood ring
+  // onto its own centreline before the instance leaves the near pool.
+  const anchor=leaves?'shoot.xyz':'twigAxis';
+  growth='transformed=mix(transformed,'+anchor+',smoothstep(.68*twigLimit,twigLimit,viewRange));'
+ }
+ s.vertexShader=plantUniforms+'\n'+attributes+
   s.vertexShader.replace('#include <begin_vertex>',
-   '#include <begin_vertex>\n'+(leaves?shootGrowth:'')+treeBend);
+   '#include <begin_vertex>\n'+treeRangeGLSL+growth+treeBend);
  if(leaves){
   s.uniforms.boughs={value:tiles.boughs};
   s.fragmentShader='uniform sampler2D boughs;\n'+s.fragmentShader.replace('#include <map_fragment>',leafSample)
@@ -253,17 +335,18 @@ const canopyLight=T.ShaderChunk.lights_lambert_pars_fragment.replace(
  float through=max(0.,-dot(geometryViewDir,directLight.direction));
  vec3 transmitted=vec3(.95,1.,.63)*(.12+.44*through*through*through)*back;
  vec3 irradiance=(vec3(.139+.861*dotNL)+transmitted)*directLight.color;`);
-function canopyPaint(kind){
+function canopyPaint(kind,twigLimit=null){
  const m=new T.MeshLambertMaterial({map:tiles.sprigs,side:T.DoubleSide,alphaTest:.43,
   alphaToCoverage:true,blending:T.NoBlending});
  const sampled={value:false};
+ if(twigLimit)m.defines={...m.defines,LOCAL_TWIG:1};
  const hues=[0xb7bfad,0x85a39b,0xc3bf94,0xffffff,0xffffff];
  m.color.setHex(hues[kind]);
  // Main MSAA targets can carry partial coverage without sorting the leaves.
  // Each single-sample mirror still needs an opaque cutout and depth write.
  m.onBeforeRender=r=>{sampled.value=(r.getRenderTarget()?.samples||0)>1};
  m.onBeforeCompile=s=>{
-  receiveCampusShadow(s);plantShader(s,true);
+  receiveCampusShadow(s);plantShader(s,true,twigLimit);
   Object.assign(s.uniforms,{sampled,species:{value:kind}});
   s.vertexShader='varying vec2 growing;\n'+s.vertexShader.replace('#include <project_vertex>',
    'growing=vec2(height,edge);\n#include <project_vertex>');
@@ -279,7 +362,7 @@ function canopyPaint(kind){
     #endif
     if(diffuseColor.a<.015)discard;
     vec3 rgb=min(leaf.rgb/max(leaf.a,.02),vec3(1.));
-    diffuseColor.rgb*=rgb*rgb*(.73+.27*rgb);
+    diffuseColor.rgb*=isCluster?rgb:rgb*rgb*(.73+.27*rgb);
     float value=dot(diffuseColor.rgb,vec3(.25,.65,.10));
     if(species>3.5)diffuseColor.rgb=value*vec3(1.72,.495,.66);
     else if(species>2.5)diffuseColor.rgb=value*vec3(1.54,.66,.21);
@@ -330,9 +413,14 @@ function addWillowFronds(wood){
   if(Math.abs(wood[i+15]-wood[i]-.13)>.0011)continue;
   const x=.5*(wood[i+3]+wood[i+6]),y=wood[i+4],z=wood[i+5];
   const heading=Math.atan2(z-wood[i+2],x-.5*(wood[i]+wood[i+15]));
+  // Uneven fans of three. Derive handedness from the limb, preserving
+  // the sequence of seeded colour and length variations across trees.
+  const side=Math.sin(17*x+23*z)<0?-1:1;
   for(let j=0;j<3;j++){
-   const angle=heading+2.0944*j+(r()-.5)*.76,a=Math.cos(angle),b=Math.sin(angle);
-   const spread=.39+.32*r(),reach=.39+.65*r(),fall=Math.min(y-12.28,2.05+2.37*r());
+   const angle=heading+side*[0,1.31,3.58][j]+(r()-.5)*.76;
+   const a=Math.cos(angle),b=Math.sin(angle);
+   const spread=.39+.32*r(),reach=.39+.65*r();
+   const fall=Math.min(y-12.28,(2.05+2.37*r())*[1.12,.94,.84][j]);
    const tint=.79+.37*r(),sway=(r()-.5)*.75,start=pos.length/3;
    for(let row=0;row<=5;row++){
     const t=row/5,ease=1-(1-t)**6;

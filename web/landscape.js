@@ -326,14 +326,15 @@ function crownFans7(src){
 function registerStand(leaf,bark,kind){
  if(!standGeometry.has(kind)){
   const src=leaf.geometry,b=bark.geometry;
-  const trunk=b.userData.pole;
+  const pole=b.userData.pole;
   // Below a pixel, cross two tapered silhouettes instead of processing
   // fourteen nearly coincident triangles per trunk.
   const hollow=new T.BufferGeometry(),stems=[];
   for(const [x,z] of [[.017,0],[0,.017]])stems.push(-x,-.065,-z,x,-.065,z,0,kind===1?.94:.79,0);
   hollow.setAttribute('position',new T.Float32BufferAttribute(stems,3));hollow.computeVertexNormals();
-  const pole=standMesh7(trunk,6,[0,1,2,5],[0,1,2,2,1,3]);
-  shareSurfaceVertices(b);
+  const lines=[];
+  for(let i=0;i<stems.length;i+=3)lines.push(stems[i],stems[i+2],stems[i+1]);
+  hollow.setAttribute('barkPath',new T.Float32BufferAttribute(lines,3));
   const full=crownFans7(src);
   const levels=src.userData.ends.map((count,i)=>{
    const g=i?new T.BufferGeometry():full;
