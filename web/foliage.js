@@ -299,9 +299,9 @@ function willowTexture(){
  const canvas=document.createElement('canvas'),r=seeded(5147631);
  canvas.width=512;canvas.height=1024;
  const g=canvas.getContext('2d');
- for(let i=0;i<19;i++){
-  const spread=(i*7%19-9)/9,phase=r()*6.28,fall=690+218*r()-64*Math.abs(spread);
-  const green=79+Math.floor(53*r());
+ for(let i=0;i<17;i++){
+  const spread=(i*7%17-8)/8,phase=r()*6.28,fall=612+295*r()-73*Math.abs(spread);
+  const green=67+Math.floor(53*r());
   let x=256+spread*25,y=12;
   for(let j=0;j<47;j++){
    const t=(j+1)/47,u=1-(1-t)**6;
@@ -309,9 +309,9 @@ function willowTexture(){
    g.strokeStyle='#535828';g.lineWidth=3.2-2.2*t;
    g.beginPath();g.moveTo(x,y);g.lineTo(a,b);g.stroke();
    x=a;y=b;
-   const side=(j%2?1:-1),d=40+r()*49,dx=side*(9+29*r()),w=5+6*r();
-   const l=green+Math.floor(47*r());
-   g.fillStyle='rgb('+Math.floor(l*.74)+','+l+','+Math.floor(l*.37)+')';
+   const side=(j%2?1:-1),d=37+r()*42,dx=side*(10+30*r()),w=4.7+5.1*r();
+   const l=green+Math.floor(43*r());
+   g.fillStyle='rgb('+Math.floor(l*.81)+','+l+','+Math.floor(l*.44)+')';
    g.beginPath();g.moveTo(x,y);
    g.quadraticCurveTo(x+.94*dx+w,y+d*.24,x+dx,y+d);
    g.quadraticCurveTo(x+.94*dx-w,y+d*.24,x,y);g.fill()
@@ -332,18 +332,18 @@ function addWillowFronds(wood){
   const heading=Math.atan2(z-wood[i+2],x-.5*(wood[i]+wood[i+15]));
   for(let j=0;j<3;j++){
    const angle=heading+2.0944*j+(r()-.5)*.76,a=Math.cos(angle),b=Math.sin(angle);
-   const spread=.46+.31*r(),reach=.42+.52*r(),fall=Math.min(y-12.28,1.93+2.12*r());
-   const tint=.82+.33*r(),sway=(r()-.5)*.47,start=pos.length/3;
+   const spread=.39+.32*r(),reach=.39+.65*r(),fall=Math.min(y-12.28,2.05+2.37*r());
+   const tint=.79+.37*r(),sway=(r()-.5)*.75,start=pos.length/3;
    for(let row=0;row<=5;row++){
     const t=row/5,ease=1-(1-t)**6;
     for(let k=-1;k<=1;k++){
-     const edge=(.27+.73*ease)*spread*k+sway*t*t;
+     const edge=(.34+.66*ease)*spread*k+sway*t*t+.115*Math.sin(5*t)*ease;
      const bend=reach*ease+.12*Math.sin(t*4.1)-.115*ease*k*k;
-     pos.push(x+a*bend-b*edge,y+.105*ease-t**1.34*fall,z+b*bend+a*edge);
+     pos.push(x+a*bend-b*edge,y+.245*ease-t**1.46*fall,z+b*bend+a*edge);
      const n=new V(a-b*k*.47,.72-t*.57,b+a*k*.47).normalize();
      norm.push(...n.toArray());uv.push(.5+.5*k,1-t);
-     const l=tint*(1.09-.32*t);
-     colour.push(.96*l,l,1.10*l);
+     const l=tint*(1.12-.31*t)*(.88+.14*Math.cos(k*2.8+t*5));
+     colour.push(.98*l,l,1.10*l);
      if(row&&k>-1){
       const n=start+row*3+k+1;
       index.push(n-4,n-1,n-3,n-1,n,n-3)

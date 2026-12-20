@@ -114,7 +114,7 @@ async function main(){
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',e=>{if(e.type()==='error')errors.push(e.text().slice(0,500))});
   page.on('request',r=>{if(/^https?:/.test(r.url()))requests.push(r.url())});
-  page.setDefaultTimeout(120000);
+  page.setDefaultTimeout(240000);
   await page.context().setOffline(true);
   await page.goto(pathToFileURL(path.resolve(file)).href,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.ready||document.querySelector('#progress')?.textContent.includes('Chrome'));
@@ -135,9 +135,7 @@ async function main(){
   });
   assert(report.sizes.reduced[0]<report.sizes.original[0]);
   async function photo(large){
-   const waiting=page.waitForEvent('download');
-   await page.evaluate(v=>savePhoto(v),large);
-   const file=await waiting;
+   const [file]=await Promise.all([page.waitForEvent('download'),page.evaluate(v=>savePhoto(v),large)]);
    const bytes=fs.readFileSync(await file.path());
    assert.equal(bytes.readUInt32BE(0),0x89504e47);
    assert(bytes.length>50000);

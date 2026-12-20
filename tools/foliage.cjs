@@ -63,6 +63,11 @@ function lakeReplay({qualityId,baseline,frames}){
  for(let i=0;i<3;i++)draw(0,false);
  report.dimensions=[renderWidth,renderHeight,renderer.domElement.width,renderer.domElement.height];
  report.samples=stability.target.samples;
+ if(!baseline){
+  report.submitted=woodLots.reduce((n,lot)=>n+lot.front,0);
+  requireState(woodLots.every(t=>t.leaf.count===t.total&&t.bark.count===t.total),'Incomplete pass restoration');
+  requireState(report.submitted>0&&report.submitted<report.trees,'Unbounded or empty tree draw')
+ }
  const view=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
  const inv=view.clone().invert(),map=new T.Matrix4();
  const box=[Math.floor(.34*W),Math.floor(.452*H),Math.floor(.699*W),Math.floor(.524*H)];
@@ -85,9 +90,9 @@ function lakeReplay({qualityId,baseline,frames}){
   }
   return out
  }
- function sample(start,dx){
+ function sample(start,dx,count=frames){
   let first,prev,diff=0,strong=0,reversals=0,items=0,triplets=0,edges=0,nEdges=0,max=0,min=255;
-  for(let i=0;i<frames;i++){
+  for(let i=0;i<count;i++){
    const pixels=aligned(draw(start+i*dx)),width=box[2]-box[0];
    for(let j=0;j<pixels.length;j++){
     const value=pixels[j];min=Math.min(value,min);max=Math.max(value,max);
@@ -104,12 +109,16 @@ function lakeReplay({qualityId,baseline,frames}){
   }
   const round=x=>+x.toFixed(4);
   requireState(min<110&&max>120&&edges/nEdges>1.1&&triplets>0,'Missing/flat lake view');
-  return {step:dx,frames,items,triplets,brightness:round(diff/items),strong:round(strong*10000/items),
+  return {step:dx,frames:count,items,triplets,brightness:round(diff/items),strong:round(strong*10000/items),
    reversals:round(reversals*10000/triplets),edge:round(edges/nEdges)}
  }
  report.slow=sample(0,.31);
  report.turn=sample((frames-1)*.31,13.4);
  report.reverse=sample((frames-1)*13.71,-13.4);
+ // 56 px at this focal length is 2.88 degrees per frame. A shorter
+ // sweep keeps all four corners of the same ROI inside the source.
+ report.sprint=sample((frames-1)*.31,56,6);
+ report.snap=sample((frames-1)*.31+5*56,-56,6);
  frameMs.sort((a,b)=>a-b);
  report.drawAndReadMs={median:frameMs[Math.floor(frameMs.length*.5)],p95:frameMs[Math.ceil(frameMs.length*.95)-1]};
  report.final=[renderWidth,renderHeight,renderer.domElement.width,renderer.domElement.height];
