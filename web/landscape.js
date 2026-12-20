@@ -55,6 +55,7 @@ let rainVeil,pointsLamp,fieldDetails=[],blueHour,drizzle;
 const vehicleTints=[0xc93718,0x096571,0xc4cdd0,0x2b3550,0x8f2031];
 let paintIndex=0;
 function setPaint(i){
+ stability?.reset();
  wetHistory.mood=-1;
  paintIndex=(i+vehicleTints.length)%vehicleTints.length;
  const body=car.getObjectByName('Pearl body');

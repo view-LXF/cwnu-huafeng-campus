@@ -111,7 +111,8 @@ function campusTrim(o,k,v,step,reach,lean){
   // Shorten the range of thin trim only when it falls below a pixel.
   // Main-pass stills and the shadow camera retain the default cutoffs.
   const interactive=limited&&cam===camera&&!frozen&&!shotInProgress&&!studioOpen;
-  const detail=interactive?clamp(renderHeight/880,.54,1):1;
+  // A resolution change under load must never toggle entire rows of trim.
+  const detail=interactive?clamp(fullHeight/880,.54,1):1;
   const distance=limited?cap*factor*detail:0;
   if(limited)campusEye.setFromMatrixPosition(cam.matrixWorld);
   const clip=campusFrustum(cam);

@@ -255,6 +255,7 @@ async function loadImages(){
 }
 /* import atmosphere */
 /* import film */
+/* import stability */
 /* import surfaces */
 /* import landscape */
 /* import streetcraft */
@@ -2290,6 +2291,7 @@ function info(n){
  idx=n;$('dest').value=n;$('title').textContent=shots[n][0];$('chapter').textContent='机位 '+String(n).padStart(2,'0')+'   /   '+(n===10?'HUAFENG':xihe?'XIHE   西河片区':'XISHAN   西山片区')
 }
 function jump(n){feature=null;activeScene=-1;
+ stability?.reset();
  stop();mode='fly';info(n);let [,p,t,,,a,f]=shots[n];aimView(vec(p),vec(t),f);updateMode();lastShadow.x=1e5
 }
 function updateMode(){
@@ -2617,7 +2619,8 @@ function render(){
  // Only the main pass may rebuild shadows. Reflection passes temporarily
  // hide objects or substitute simpler geometry.
  renderer.shadowMap.needsUpdate=sun.shadow.needsUpdate;
- if(filmFX)filmFX.draw();else renderer.render(scene,camera);
+ if(stability&&!shotInProgress)stability.run();
+ else if(filmFX)filmFX.draw();else renderer.render(scene,camera);
  if(typeof updateHUD==='function')updateHUD();
  if(!$('ui').classList.contains('gone')){map();updateBadge()}
 }
