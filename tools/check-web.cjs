@@ -24,7 +24,10 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   await shot('start');
   const click=async sel=>page.locator(sel).click({timeout:12000});
   await page.keyboard.press('f');await shot('search');
-  ok(await evaluate(()=>$('places').open&&$('query').value===''&&scenes.length===12&&$('results').querySelectorAll('img').length===scenes.length&&Array.from($('results').querySelectorAll('img')).every(o=>o.naturalWidth===576&&o.naturalHeight===324)),'keyboard search and twelve embedded thumbnails');
+  ok(await evaluate(()=>$('places').open&&$('query').value===''&&scenes.length===13&&$('results').querySelectorAll('img').length===scenes.length&&Array.from($('results').querySelectorAll('img')).every(o=>o.naturalWidth===576&&o.naturalHeight===324)),'keyboard search and thirteen embedded thumbnails');
+  await page.locator('#query').fill('朝阳楼远眺');await page.locator('#query').press('Enter');
+  ok(await evaluate(()=>activeScene===12&&isSceneActive()&&$('title').textContent==='朝阳楼远眺'&&camera.fov>=20),'distant facade bookmark');
+  await page.keyboard.press('f');
   await page.locator('#query').fill('通贤桥');await page.locator('#query').press('Enter');ok(await evaluate(()=>idx===12&&!$('places').open),'location search');
   await click('#drive');await shot('bridge');
   ok(await evaluate(()=>mode==='drive'&&car.visible&&car.userData.hfWheels.length===4),'four wheels active');

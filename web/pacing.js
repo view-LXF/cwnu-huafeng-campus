@@ -24,7 +24,7 @@ function longEdgeSize(target){
  const ratio=Math.max(camera.aspect,1/camera.aspect);
  const aspect=Math.abs(ratio-16/9)<.002?16/9:ratio;
  const side=Math.min(frameLimit,Math.floor(Math.sqrt(9216000*aspect)),target);
- const short=Math.max(1,Math.round(side/aspect));
+ const short=Math.max(1,Math.min(Math.round(side/aspect),Math.floor(9216000/side)));
  return camera.aspect>=1?[side,short]:[short,side]
 }
 /* One rAF timestamp per rendered frame. No per-frame timers, arrays or GPU readbacks. */
@@ -86,9 +86,11 @@ function setFrameSize(w,h,ratio=1){
  if(dw!==renderer.domElement.width||dh!==renderer.domElement.height){
   renderer.setDrawingBufferSize(dw,dh,1)
  }
+ // Preserve the last live depth until history is refreshed. Commit the
+ // size only after both resizes succeed so a failed draw can be retried.
+ if(!shotInProgress)stability?.resize(width,height,dw,dh);
+ if(changed||filmFX!==sizedFX){filmFX?.resize(width,height);sizedFX=filmFX}
  renderWidth=width;renderHeight=height;
- if(changed||filmFX!==sizedFX){filmFX?.resize(renderWidth,renderHeight);sizedFX=filmFX}
- if(!shotInProgress)stability?.resize(width,height,dw,dh)
 }
 function resizeView(){
  resizeAt=0;
@@ -107,9 +109,11 @@ function resizeView(){
   Math.sqrt(budget/(w*h)),frameLimit/Math.max(w,h));
  fullWidth=Math.max(1,Math.floor(w*ratio));fullHeight=Math.max(1,Math.floor(h*ratio));
  // Keep thin railings and glazing readable when sustained load triggers scaling.
- const minimum=Math.min(1,Math.max([.6,.65,.74][quality],[720,720,900][quality]/Math.min(fullWidth,fullHeight)));
- const factor=studioOpen||frozen||!autoResolution?1:Math.max(minimum,renderPace.scale);
- setFrameSize(w,h,ratio*factor)
+ // Use the unrounded screen size to avoid hunting by a pixel on wide
+ // displays as the device scale changes around the short-edge limit.
+ const minimum=[720,720,900][quality]/Math.min(w,h)*(1+Number.EPSILON);
+ const live=Math.min(ratio,Math.max(minimum,ratio*Math.max([.6,.65,.74][quality],renderPace.scale)));
+ setFrameSize(w,h,studioOpen||frozen||!autoResolution?ratio:live)
 }
 function deferViewResize(){resizeAt=performance.now()+160}
 function resumePace(){renderPace.pause()}

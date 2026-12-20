@@ -3,6 +3,13 @@ let lampField;
 // The four radii and bay counts follow model/18_tower.py. The site model
 // relocates the footprint to (134, -99) before constructing the eaves.
 function skylineFinish(s,k){
+ // Silhouette coverage falls below a pixel on the calligraphy. Compensate
+ // the sunlit faces only, leaving the bronze relief and night lighting alone.
+ if(k==='mottogold'){
+  s.uniforms.mottoLight=weatherUniform;
+  s.fragmentShader='uniform vec4 mottoLight;\n'+s.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+   diffuseColor.rgb*=1.+.5*(1.-mottoLight.y)*smoothstep(60.,115.,distance(wp,cameraPosition));`)
+ }
  if(k==='sun'||k==='gold'){
   s.uniforms.tileWeather=weatherUniform;
   s.fragmentShader='uniform vec4 tileWeather;\n'+s.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>

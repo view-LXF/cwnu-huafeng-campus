@@ -1,0 +1,207 @@
+// Exercise the interactive path during a resolution transition and an occlusion.
+// A short-lived foreground card gives a repeatable test for ghosting at rest.
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {pathToFileURL}=require('node:url'),{openViewer}=require('./browser.cjs');
+const [source='build/index.html',qualityList='0,1',tag='reconstruction']=process.argv.slice(2);
+assert(/^[a-z0-9_-]+$/i.test(tag));
+async function replay(preset){
+ setQuality(preset);setAutoResolution(true);frozen=false;
+ jump(0);light(1);$('ui').classList.add('gone');
+ const a=.135;
+ aimView(new V(388.5+164*Math.sin(a),35,-627.6+164*Math.cos(a)),
+  new V(393.5+12*Math.sin(a),20,-627.6+12*Math.cos(a)),37);
+ const advance=(n=1)=>{for(let j=0;j<n;j++){clock.value=4.1;frame(0)}};
+ const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+ ctx.canvas.width=336;ctx.canvas.height=164;
+ function take(){
+  ctx.drawImage(renderer.domElement,-722,-314,1920,1080);
+  return ctx.getImageData(0,0,336,164).data
+ }
+ function difference(x,y){
+  let total=0,dark=0,peak=0;
+  for(let i=0;i<x.length;i+=4){
+   const d=(Math.abs(x[i]-y[i])+Math.abs(x[i+1]-y[i+1])+Math.abs(x[i+2]-y[i+2]))/3;
+   total+=d;peak=Math.max(peak,d);dark+=d>24;
+  }
+  const n=x.length/4;
+  return {mean:+(total/n).toFixed(3),large:+(100*dark/n).toFixed(3),peak:Math.round(peak)}
+ }
+ // Look for the card's chroma above the brightest nearby background
+ // sample. A one-pixel fringe is almost invisible in a frame-wide mean.
+ function spill(bg,actual,strict=false){
+  const w=ctx.canvas.width,h=ctx.canvas.height;
+  // Yellow details on the flag can also lift G relative to the average
+  // of R and B as the camera pans. Use actual green dominance then.
+  const green=strict?(a,i)=>Math.max(0,a[i+1]-Math.max(a[i],a[i+2])):
+   (a,i)=>a[i+1]-.5*(a[i]+a[i+2]);
+  let high=0,strong=0;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const k=(y*w+x)*4,g=green(actual,k);
+   if(g<=green(bg,k))continue;
+   let limit=-255;
+   for(let j=Math.max(0,y-2);j<=Math.min(h-1,y+2);j++)
+    for(let i=Math.max(0,x-2);i<=Math.min(w-1,x+2);i++)
+     limit=Math.max(limit,green(bg,(j*w+i)*4));
+   high=Math.max(high,g-limit);strong+=g-limit>28
+  }
+  return {high,strong}
+ }
+ advance(13);
+ const native=take(),lens=camera.projectionMatrix.clone();
+ for(let i=0;i<240;i++)renderPace.tick(i*42);
+ resizeView();advance();const transition=difference(native,take());
+ advance(20);
+ const image=take(),composite=renderer.domElement;
+ const displayed=[composite.width,composite.height],input=[renderWidth,renderHeight];
+ advance(4);const drift=difference(image,take());
+ // An unrelated object crosses the centre of the screen after accumulation.
+ const card=new T.Mesh(new T.PlaneGeometry(.57,.24),new T.MeshBasicMaterial({color:0x00ff17}));
+ card.position.set(-.11,.14,-3).applyMatrix4(camera.matrixWorld);
+ card.quaternion.copy(camera.quaternion);scene.add(card);
+ advance();const enter=difference(image,take());
+ card.visible=false;advance();const leave=difference(image,take());
+ // Repeat while the camera is settling. No colour from a vanished object
+ // should survive in the final cached background.
+ stability.reset();card.visible=true;advance(6);card.visible=false;advance(20);
+ const afterPass=take(),trail=difference(image,afterPass),trailSpill=spill(image,afterPass);
+ // The foreground may also leave on the boundary between the last sample
+ // and the unjittered reference. Check this exact timing independently.
+ stability.reset();card.visible=true;advance(17);card.visible=false;advance(3);
+ const exposed=take(),boundary=difference(image,exposed),edgeSpill=spill(image,exposed);
+ stability.reset();card.visible=true;advance(18);card.visible=false;advance(3);
+ const late=difference(image,take());
+ // Re-enter motion after a foreground object has already left the locked
+ // view. Compare the first and fourth pan frames with a clean run. Cover
+ // a change of raster on the same display grid as well as a normal pan.
+ const origin=yaw,step=2*Math.tan(camera.fov*Math.PI/360)/1080;
+ const basePose=camera.matrixWorld.clone();
+ function restart(distance,resize,wait){
+  yaw=origin;stability.reset();resizeView();
+  card.visible=distance>0;
+  if(card.visible){
+   card.position.set(-.11,.14,-3).multiplyScalar(distance/3).applyMatrix4(basePose);
+   card.scale.setScalar(distance/3)
+  }
+  advance(22);
+  const settled=take();
+  let green=0;
+  for(let i=0;i<settled.length;i+=4){
+   if(settled[i+1]-Math.max(settled[i],settled[i+2])>60)green++
+  }
+  if(distance?green<1000:green>100||difference(image,settled).mean>1)throw Error('Invalid occlusion control');
+  card.visible=false;advance(wait);
+  if(resize)setFrameSize(1920,1080);
+  const frames=[];
+  for(let i=1;i<=4;i++){
+   yaw=origin+step*i*.25;advance();
+   if(i===1||i===4)frames.push(take())
+  }
+  if(difference(frames[0],frames[1]).mean<.4||
+    frames.some(p=>difference(image,p).mean>32))throw Error('Blank, stale or unrelated restart frame');
+  return frames
+ }
+ const restarts=[];
+ for(const resized of [false,true]){
+  const controls=new Map();
+  for(const [distance,wait] of resized?[[3,4]]:[[3,4],[111,4],[3,0]]){
+   if(!controls.has(wait))controls.set(wait,restart(0,resized,wait));
+   const clean=controls.get(wait),run=restart(distance,resized,wait);
+   const frames=run.map((v,i)=>({...difference(clean[i],v),green:spill(clean[i],v,true).strong}));
+   restarts.push({distance,resized,wait,frames})
+  }
+ }
+ yaw=origin;stability.reset();resizeView();advance();
+ scene.remove(card);card.geometry.dispose();card.material.dispose();
+ // The still pipeline shares its depth buffer with the film pass. Start a
+ // small pan immediately after an off-size export, before a preview frame.
+ let afterPhoto=null;
+ if(filmFX){
+  advance(21);shotInProgress=true;
+  try{setFrameSize(1152,648);render()}finally{shotInProgress=false;resizeView()}
+  yaw=origin+step*.25;advance();
+  const first=take();stability.reset();advance();
+  afterPhoto=difference(first,take());
+  yaw=origin;stability.reset();advance()
+ }
+ const restored=camera.projectionMatrix.equals(lens);
+ // Inspect cut frames at display resolution, including the corners. A
+ // small centre crop alone cannot detect a stale silhouette at the edges.
+ const full=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+ full.canvas.width=1920;full.canvas.height=1080;
+ function view(){
+  full.drawImage(renderer.domElement,0,0,1920,1080);
+  return full.getImageData(0,0,1920,1080).data
+ }
+ function compareView(x,y){
+  const tiles=new Float64Array(16*9);
+  for(let j=0,k=0;j<1080;j++)for(let i=0;i<1920;i++,k+=4){
+   tiles[Math.floor(j/120)*16+Math.floor(i/120)]+=Math.abs(x[k]-y[k])+
+    Math.abs(x[k+1]-y[k+1])+Math.abs(x[k+2]-y[k+2])
+  }
+  return {...difference(x,y),worstTile:+(Math.max(...tiles)/(120*120*3)).toFixed(3)}
+ }
+ // A fixed scene must not flash when sampling stops. This also covers
+ // the four frames in which the chroma correction reaches full weight.
+ stability.reset();advance(17);
+ let prev=view(),lock={mean:0,large:0,worstTile:0};
+ for(let i=0;i<4;i++){
+  advance();const now=view(),d=compareView(prev,now);
+  for(const k of Object.keys(lock))lock[k]=Math.max(lock[k],d[k]);
+  prev=now
+ }
+ const old=prev;
+ // Advance the simulation independently of the camera. The flag must
+ // keep moving after lock, without changing the fixed row of windows.
+ function patches(){
+  full.drawImage(renderer.domElement,0,0,1920,1080);
+  return [full.getImageData(749,373,146,88).data,full.getImageData(618,290,157,83).data]
+ }
+ const [flag,windows]=patches();frame(.24);
+ const [wave,facade]=patches(),wind=difference(flag,wave),stillWall=difference(windows,facade);
+ light(2);advance();const night=view();stability.reset();advance();
+ const cut=compareView(night,view()),weather=difference(night,old);
+ light(1);advance(20);yaw+=.54;advance();const turn=view();stability.reset();advance();
+ const fast=compareView(turn,view());
+ const gl=renderer.getContext();frozen=true;
+ return {preset,input,displayed,transition,drift,enter,leave,trail,boundary,trailSpill,edgeSpill,late,lock,wind,stillWall,restarts,afterPhoto,cut,fast,weather,restored,gl:gl.getError()}
+}
+async function run(){
+ const browser=await openViewer({discrete:process.env.DGPU!=='0'}),errors=[],requests=[],report=[];
+ try{
+  const p=await browser.newPage({viewport:{width:1920,height:1080}});
+  await p.context().setOffline(true);p.setDefaultTimeout(120000);
+  p.on('pageerror',e=>errors.push(e.message));
+  p.on('request',r=>{if(/^https?:/.test(r.url()))requests.push(r.url())});
+  p.on('console',m=>{if(m.type()==='error'||/shader error/i.test(m.text()))errors.push(m.text().slice(0,480))});
+  await p.goto(pathToFileURL(path.resolve(source)).href,{waitUntil:'domcontentloaded'});
+  await p.waitForFunction(()=>window.ready||$('progress')?.textContent.includes('Chrome'));
+  assert(await p.evaluate(()=>window.ready),errors[0]||'Offline startup failed');
+  for(const q of qualityList.split(',')){
+   assert(/^[012]$/.test(q));const r=await p.evaluate(replay,+q);
+   console.log(JSON.stringify(r));report.push(r)
+  }
+  fs.mkdirSync('tests',{recursive:true});
+  fs.writeFileSync(path.join('tests',tag+'.json'),JSON.stringify(report,null,2)+'\n');
+  assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
+  for(const r of report){
+   assert.deepEqual(r.displayed,[1920,1080]);
+   assert(r.input[0]<r.displayed[0]&&r.restored&&r.gl===0);
+   assert(r.transition.mean<9&&r.drift.mean===0);
+   assert(r.enter.mean>30&&r.weather.mean>8);
+   assert(r.leave.mean<1&&r.trail.mean<3&&r.trail.large<1,'Foreground object left a ghost');
+   assert(r.boundary.mean<6&&r.boundary.large<5,'Last-frame occlusion baked into background');
+   assert(r.late.mean<6&&r.late.large<5,'First live update missed a moving subject');
+   assert(!r.edgeSpill.strong&&!r.trailSpill.strong,'Colour from a departed object survived');
+   assert(r.lock.mean<.65&&r.lock.large<.18&&r.lock.worstTile<2,'Exposure jump while locking');
+   assert(r.wind.mean>.2&&r.stillWall.mean<.15&&r.stillWall.large<.04,'Live flag or static windows lost');
+   for(const row of r.restarts)for(const frame of row.frames){
+    assert(frame.mean<7&&frame.large<9&&frame.green<8,'Old foreground returned on the next pan')
+   }
+   if(r.afterPhoto)assert(r.afterPhoto.mean<.2,'Stale depth after a photo');
+   assert(r.cut.mean<.2&&r.fast.mean<.2&&Math.max(r.cut.worstTile,r.fast.worstTile)<1,'Old view leaked across a cut')
+  }
+ }finally{await browser.close()}
+}
+run().catch(e=>{console.error(e);process.exitCode=1})
+

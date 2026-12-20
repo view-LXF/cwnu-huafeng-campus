@@ -914,7 +914,7 @@ function material(k){
     diffuseColor.rgb*=1.-.21*joint;
     float depth7=length(cameraPosition-wp);
     float boundary7=1.-smoothstep(.04,.45,fwidth(f.x)+fwidth(f.y));
-    float ceramic7=tileTone(pattern,f+.5);
+    float ceramic7=tileTone(pattern,f);
     float pleat7=texture2D(pattern,panelPos*vec2(.024,.00037)).r;
     float damp7=1.-smoothstep(.14,2.+2.31*wear,clearance);
     float shadow7=(1.-norm.y)*(1.-smoothstep(110.,290.,depth7));
@@ -968,7 +968,7 @@ function material(k){
      vec2 flagstone=wp.xz*vec2(1.23,1.91);
      vec2 grout=jointCoverage(flagstone+.5,vec2(.012));
      float seam=grout.x+grout.y-grout.x*grout.y;
-     float value=tileTone(pattern,flagstone);
+     float value=tileTone(pattern,flagstone+.5);
      diffuseColor.rgb*=(.95+.08*value)*(1.-.033*seam);
      if(wp.x>479.&&wp.x<550.&&wp.z>134.&&wp.z<219.&&wp.y<10.32){
        vec2 local11=mat2(.677,.736,-.736,.677)*(wp.xz-vec2(511.,194.));
@@ -2300,6 +2300,7 @@ function updateMode(){
 }
 function stop(){resetStride();lockHand();hideNotice();leaveJourney();if(trail)leaveRoute();playing=false;speed=0;updateMode()}
 function setMode(m){
+ if(scenes[activeScene]?.view)$('title').textContent=shots[idx][0];
  activeScene=-1;stop();mode=m;
  if(m!=='fly'){
   let sh=feature||shots[idx],[x,z]=sh[m==='walk'?3:4];pos.set(x,level(x,z,idx===28?'road':idx===30?'tunnel':'auto')+(m==='drive'?.15:1.94),z);pitch=.015;yaw=sh[5];camera.fov=64;camera.updateProjectionMatrix()
