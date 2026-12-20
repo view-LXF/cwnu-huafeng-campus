@@ -1,10 +1,8 @@
 // Non-destructive lens controls. The web viewer and the exported PNG share
 // the same three-dimensional scene, exposure, focus distance and framing.
-let studioOpen=false,restoreHUD=false,savingPhoto=false;
+let studioOpen=false,restoreHUD=false,savingPhoto=false,photoLongEdge=0;
 function photoSize(){
- const side=Math.min(renderer.capabilities.maxTextureSize,Math.max(fullWidth,fullHeight,2560));
- const a=camera.aspect,w=Math.round(a>=1?side:side*a),h=Math.round(a>=1?side/a:side);
- return [Math.max(w,1),Math.max(h,1)]
+ return longEdgeSize(photoLongEdge||(quality===2?3840:2560))
 }
 function applyOptics(){
  if(!studioOpen)return;
@@ -18,7 +16,8 @@ function applyOptics(){
  write('focusValue',value?(dist<10?dist.toFixed(1):Math.round(dist))+' m':carAuto?'车辆':'自动');
  write('irisValue',filmFX?iris+'%':'需均衡画质');
  write('evValue',(ev>0?'+':'')+ev.toFixed(1)+' EV');
- write('sizeHint',photoSize().join(' × '))
+ write('sizeHint',photoSize().join(' × '));
+ write('photoRes',(photoLongEdge||(quality===2?3840:2560))===3840?'4K':'2.5K')
 }
 function setStudio(enabled){
  if(enabled===studioOpen)return;
@@ -46,11 +45,14 @@ function savePhoto(large){
  if(savingPhoto)return;
  if(resizeAt)resizeView();
  const [w,h]=large?photoSize():[fullWidth,fullHeight];
- const resize=renderWidth!==w||renderHeight!==h;
+ const resize=renderWidth!==w||renderHeight!==h,aspect=camera.aspect;
  const name=$('title').textContent.replace(/[\\/:*?"<>|]/g,'-')+' · '+moods[tod][0]+'.png';
  savingPhoto=shotInProgress=true;
  try{
-  if(resize)setFrameSize(w,h);
+  if(resize){
+   camera.aspect=w/h;camera.updateProjectionMatrix();
+   setFrameSize(w,h)
+  }
   render();
   $('world').toBlob(blob=>{
    savingPhoto=false;
@@ -63,10 +65,14 @@ function savePhoto(large){
   savingPhoto=false;announce('保存失败，请降低画质后重试');console.warn(err)
  }finally{
   shotInProgress=false;resumePace();
-  if(resize){resizeView();render()}
+  if(resize){camera.aspect=aspect;resizeView();render()}
  }
 }
 function setupStudio(){
+ $('photoRes').onclick=()=>{
+  photoLongEdge=(photoLongEdge||(quality===2?3840:2560))===3840?2560:3840;
+  applyOptics()
+ };
  $('studioBtn').onclick=()=>{$('settings').close();setStudio(true)};
  $('exitStudio').onclick=()=>setStudio(false);
  $('gridBtn').onclick=()=>{

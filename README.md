@@ -1,10 +1,20 @@
-# 西华师范大学 · 华凤校区三维漫游 XIII
+# 西华师范大学 · 华凤校区高清漫游
 
-可编辑的华凤校区西河、西山两个片区三维外景模型。支持步行、驾车、飞行和地图定位。第十三版包含 115 处建筑轮廓、251 段道路和 117 个观察机位。
+在 [view-LXF 的校园漫游](https://github.com/view-LXF/cwnu-huafeng-campus) 基础上改进实体、材质和渲染。保留西河、西山两个片区的 115 处建筑轮廓、251 段道路、117 个观察机位与原有行车路线，支持步行、驾车、飞行和地图定位。
+
+![晴昼俯瞰迎曦湖](docs/lake.jpg)
+
+## 打开高清版
+
+用启用硬件加速的 Chrome 或 Edge 打开 **[build/index.html](build/index.html)**。如果源码中没有这个文件，按下方命令打包即可。根目录的 `index.html` 保留第十三版，方便回看。
+
+- **看细节**　按 **F** 在「精选」里打开「雨霁通贤桥」，绕车查看漆面反射、轮毂和灯组。去「钟鼓楼远眺」看瓦面与山脊，或打开「理科楼窗影」「体育馆旁的单车」「灯塔路电动车」和「五环大道停车区」查看近景。
+- **实时 4K**　在右上角设置中勾选「固定 4K 渲染」，推荐使用独立显卡。16∶9 画幅下目标为 3840 × 2160，其他画幅保持比例。勾选「显示帧率」可查看实际尺寸。若行车不流畅，可关闭固定 4K，改用均衡档和动态分辨率。
+- **保存大图**　按 **O** 打开摄影模式，选择 **4K**，按 **P** 下载无界面的 PNG。拍照分辨率可独立选择。硬件支持浮点混合时，精细档在独显上合成四次采样，减轻栏杆、叶片和车身边缘的锯齿。
 
 **参与建模**　从 [分区源码索引](model/README.md) 找到目标建筑或道路，再看 [修改示例和 PR 流程](CONTRIBUTING.md)。
 
-## 体验新版驾驶和漫游
+## 快速打包
 
 下载本分支后，在项目根目录执行以下命令。只需安装 Pillow，即可用仓库内的原始参考场景生成新版网页。
 
@@ -17,19 +27,13 @@ python -X utf8 build.py --web-only
 
 按 **N** 选择路线，**G** 巡航，**C** 换镜头，**T** 在夕照、晴昼、蓝调、微雨和雨后之间切换。按 **F** 搜索地点或选择精选机位，**O** 进入摄影模式，**P** 保存 PNG。另见[操作说明](操作说明.md)和[渲染与测试说明](docs/漫游性能.md)。
 
-## 直接打开第十三版
-
-[下载项目 ZIP](https://github.com/yulia02221/cwnu-huafeng-campus/archive/refs/heads/main.zip)，解压后用启用硬件加速的 Chrome 或 Edge 打开根目录的 `index.html`。此文件保留第十三版可离线运行的成品。修改源码后，请打开新生成的 `build/index.html` 查看效果。
-
 鼠标拖动环视，滚轮调焦。WASD 移动，Q 和 E 升降，Shift 加速，M 切换地图，H 隐藏界面。在地址末尾追加 `#view-106` 查看进德楼长梯，也可用 `#road-84` 或 `#osm-1350866719` 定位。
 
 ## 从源码构建
 
-以下命令以 Python 3.13 和 Windows PowerShell 为例。若已在当前分支的项目根目录，从创建虚拟环境开始执行。首次安装依赖需要网络，模型生成过程使用仓库内的数据。
+以下命令以 Python 3.13 和 Windows PowerShell 为例，从本项目根目录执行。首次安装依赖需要网络，模型生成过程使用仓库内的数据。
 
 ```powershell
-git clone https://github.com/yulia02221/cwnu-huafeng-campus.git
-cd cwnu-huafeng-campus
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe build.py
@@ -43,6 +47,8 @@ python -m venv .venv
 | 楼体、台阶、连廊、道路、水岸、植被 | [model/](model/README.md) 中按编号执行的 32 个 Python 模块 |
 | 地图、高程、标牌、机位、建筑检索、车辆与行人 | [data/](data/) |
 | 云层、路面、草坪、墙面、法线与水波 | [textures/](textures/) · [遮罩生成器](masks.py) |
+| 树干、树冠、楼窗、路灯、桥栏与运动场 | [树木](web/foliage.js) · [玻璃](web/glazing.js) · [街道设施](web/streetcraft.js) · [运动场](web/grounds.js) |
+| 驾驶车辆、停车、人物和店铺 | [车身](web/coachwork.js) · [停车](web/parking.js) · [非机动车](web/cycles.js) · [行人](web/pedestrians.js) · [店面](web/kiosks.js) |
 | 光照、天气、材质与后处理 | [天空](web/atmosphere.js) · [表面](web/surfaces.js) · [植被和反射](web/landscape.js) · [后处理](web/film.js) |
 | 网格、碰撞、相机与分辨率 | [主场景](web/viewer.js) · [空间分块](web/visibility.js) · [帧间隔](web/pacing.js) |
 | 驾驶和交互 | [导航](web/navigation.js) · [底盘](web/chassis.js) · [手柄](web/gamepad.js) · [界面](web/interface.js) · [页面模板](web/index.template.html) |
@@ -53,6 +59,6 @@ python -m venv .venv
 
 ## 精度与授权
 
-模型用于校园外景漫游。部分楼高、轮廓、店铺、出入口、坡度和植被依据公开图文估算，具体疑点见 [第十三版核查记录](reference/核查记录.md)。这是个人项目，未经学校官方测绘认证。
+模型用于校园外景漫游。部分楼高、轮廓、店铺、出入口、坡度和植被依据公开图文估算，具体疑点见 [第十三版核查记录](reference/核查记录.md)。窗后空间、行人、车辆、商品和部分景观按场景需要创作。此个人项目未经学校官方测绘认证。
 
 原创代码使用 [MIT 许可证](LICENSE)。地图、高程、材质、Three.js 及其他第三方内容的许可和署名见 [THIRD_PARTY.md](THIRD_PARTY.md)。
