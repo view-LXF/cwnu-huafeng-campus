@@ -361,9 +361,16 @@ function registerStand(leaf,bark,kind){
    o.boundingSphere=new T.Sphere(new V(),5000);o.count=0;scene.add(o)
   }
   const lot={leaf:a,bark:b,kind,lod:tiers.length,distance:Infinity,order:new Uint32Array(n),min:n,max:0};
+  lot.total=lot.front=0;
+  for(const o of [a,b]){
+   o.onBeforeRender=(r,s,cam)=>{
+    o.count=!s.overrideMaterial&&(cam===camera||cam===waterView)?lot.front:lot.total
+   };
+   o.onAfterRender=o.onBeforeShadow=()=>{o.count=lot.total}
+  }
   woodLots.push(lot);tiers.push(lot)
  }
- stands7.push({leaf,bark,tiers,levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
+ stands7.push({leaf,bark,tiers,seen:new Uint8Array(n),levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
 }
 const stands7=[],standPoint7=new V(1e6,1e6,1e6);
 const standBands7=[[30,123,302],[62,281,694],[90,423,1012]];
@@ -379,7 +386,24 @@ function changeTree7(src,lot,slot,id){
  }
  lot.min=Math.min(slot,lot.min);lot.max=Math.max(slot+1,lot.max)
 }
+// Keep the main and lake draws in the front of each instance buffer.
+// Shadow cameras, the height bake and other mirrors see the complete lot.
+// Swap only the pairs that crossed the boundary, not the full tree list.
+function splitStand(src,lot){
+ const {order}=lot,seen=src.seen;
+ let i=0,end=lot.leaf.count;
+ while(i<end){
+  if(seen[order[i]]){i++;continue}
+  while(end>i&&!seen[order[end-1]])end--;
+  if(i===end)break;
+  const id=order[i];
+  changeTree7(src,lot,i++,order[--end]);changeTree7(src,lot,end,id)
+ }
+ lot.front=i;lot.total=lot.leaf.count
+}
 function treeRange(bake=false){
+ // A failed renderer callback must not leave a shortened draw count.
+ for(const lot of woodLots)lot.leaf.count=lot.bark.count=lot.total;
  const capture=studioOpen||shotInProgress||frozen;
  const level=capture?2:quality,p=camera.position;
  const trim=!bake&&level===0,changed=standQuality7!==level||trim!==standTrim7;
@@ -391,11 +415,16 @@ function treeRange(bake=false){
  }
  // Keep all nearby blockers, including trees outside the main view that
  // may appear in a mirror. Farther out, include a margin for fast pans.
- const half=trim?Math.atan(Math.hypot(1,camera.aspect)*Math.tan(camera.fov*Math.PI/360)):0;
- if(trim)camera.getWorldDirection(standForward7);
- if(!bake&&!changed&&standPoint7.distanceToSquared(p)<9&&(!trim||
-    Math.abs(standHalf7-half)<.04&&standAxis7.dot(standForward7)>.993))return;
- const cutoff=Math.cos(half+.258);
+ const half=Math.atan(Math.hypot(1,camera.aspect)*Math.tan(camera.fov*Math.PI/360));
+ camera.getWorldDirection(standForward7);
+ if(!bake&&!changed&&standPoint7.distanceToSquared(p)<9&&
+    Math.abs(standHalf7-half)<.04&&standAxis7.dot(standForward7)>.993)return;
+ // Project the padded view cone onto the horizontal plane. The reflected
+ // view keeps the same azimuth but has a wider lens and reversed pitch.
+ const wide=Math.atan(Math.tan(half)/.89)+.205;
+ const projected=1-standForward7.y**2-Math.sin(wide)**2;
+ const limit=wide>=Math.PI/2||projected<=0?-1:Math.sqrt(projected);
+ const cutoff=Math.cos(Math.min(Math.PI,half+.258));
  standAxis7.copy(standForward7);standHalf7=half;
  standQuality7=bake?-1:level;standTrim7=trim;standPoint7.copy(p);
  const a=bands[0]**2,b=bands[1]**2,c=bands[2]**2;
@@ -407,7 +436,10 @@ function treeRange(bake=false){
    const d=x*x+y*y+z*z;
    const from=levels[i];
    let to=bake?1:d>c?3:d>b?2:d>a?1:0;
-   if(trim&&d>147*147&&x*standAxis7.x+y*standAxis7.y+z*standAxis7.z<Math.sqrt(d)*cutoff)to=4;
+   const along=x*standAxis7.x+z*standAxis7.z;
+   const radius=1.5*Math.abs(matrices[j-7])+4;
+   src.seen[i]=bake||limit<0||along+radius>=limit*Math.sqrt(x*x+z*z);
+   if(trim&&d>147*147&&along+y*standAxis7.y<Math.sqrt(d)*cutoff)to=4;
    if(to!==from){
     if(!changed&&to<4&&from<4&&Math.abs(to-from)===1&&Math.abs(Math.sqrt(d)-bands[Math.min(to,from)])<6)to=from;
     else{
@@ -423,6 +455,7 @@ function treeRange(bake=false){
   }
   for(const lot of tiers){
    const {leaf:a,bark:b}=lot;
+   splitStand(src,lot);
    lot.distance=Math.sqrt(lot.distance);
    b.count=a.count;a.visible=b.visible=a.count>0;
    if(lot.min<lot.max){

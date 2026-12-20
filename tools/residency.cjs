@@ -62,42 +62,47 @@ function checkTrees(){
  const wasFrozen=frozen;frozen=false;
  try{return checkLive()}finally{frozen=wasFrozen}
  function checkLive(){
- const N=groveRows.length;
- let views=0,verified=0,hidden=0;
- for(const q of [0,1,2]){
-  setQuality(q);
-  for(let j=0;j<shots.length;j++){
-   jump(j);camera.position.copy(pos);camera.rotation.set(pitch,yaw,0,'YXZ');
-   camera.updateMatrixWorld();treeRange();
-   const vp=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-   const fr=new T.Frustum().setFromProjectionMatrix(vp),center=new V();
-   let total=0;
-   for(const {levels,slots,leaf,bark,tiers} of stands7){
-    const xyz=leaf.instanceMatrix.array,color=leaf.instanceColor.array;
-    let present=0;
-    for(let i=0;i<leaf.count;i++){
-     total++;
-     const level=levels[i];
-     if(level===4){
-      center.set(xyz[16*i+12],xyz[16*i+13]+4,xyz[16*i+14]);
-      if(q!==0||fr.containsPoint(center))throw Error('Visible tree was removed at view '+j);
-      hidden++;continue
+  const N=groveRows.length;
+  let views=0,verified=0,hidden=0,skipped=0;
+  for(const q of [0,1,2]){
+   setQuality(q);
+   for(let j=0;j<shots.length;j++){
+    jump(j);camera.position.copy(pos);camera.rotation.set(pitch,yaw,0,'YXZ');
+    camera.updateMatrixWorld();treeRange();
+    const vp=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    const fr=new T.Frustum().setFromProjectionMatrix(vp),center=new V();
+    let total=0;
+    for(const {levels,slots,leaf,bark,tiers} of stands7){
+     const xyz=leaf.instanceMatrix.array,color=leaf.instanceColor.array;
+     let present=0;
+     for(let i=0;i<leaf.count;i++){
+      total++;
+      const level=levels[i];
+      if(level===4){
+       center.set(xyz[16*i+12],xyz[16*i+13]+4,xyz[16*i+14]);
+       if(q!==0||fr.containsPoint(center))throw Error('Visible tree was removed at view '+j);
+       hidden++;continue
+      }
+      const lot=tiers[level],index=slots[i],o=lot.leaf;
+      if(index>=o.count||lot.order[index]!==i||o.count!==lot.bark.count||lot.bark.instanceMatrix!==o.instanceMatrix)throw Error('Tree slot mismatch');
+      if(index>=lot.front){
+       center.set(xyz[16*i+12],xyz[16*i+13]+.55*xyz[16*i+5],xyz[16*i+14]);
+       if(fr.containsPoint(center))throw Error('View rejected a crown at '+q+'/'+j);
+       skipped++
+      }
+      for(let k=0;k<16;k++)if(xyz[16*i+k]!==o.instanceMatrix.array[16*index+k])throw Error('Tree transform mismatch');
+      for(let k=0;k<3;k++)if(color[3*i+k]!==o.instanceColor.array[3*index+k])throw Error('Foliage colour mismatch');
+      for(let k=0;k<3;k++)if(bark.instanceColor.array[3*i+k]!==lot.bark.instanceColor.array[3*index+k])throw Error('Bark colour mismatch');
+      verified++;present++
      }
-     const lot=tiers[level],index=slots[i],o=lot.leaf;
-     if(index>=o.count||lot.order[index]!==i||o.count!==lot.bark.count||lot.bark.instanceMatrix!==o.instanceMatrix)throw Error('Tree slot mismatch');
-     for(let k=0;k<16;k++)if(xyz[16*i+k]!==o.instanceMatrix.array[16*index+k])throw Error('Tree transform mismatch');
-     for(let k=0;k<3;k++)if(color[3*i+k]!==o.instanceColor.array[3*index+k])throw Error('Foliage colour mismatch');
-     for(let k=0;k<3;k++)if(bark.instanceColor.array[3*i+k]!==lot.bark.instanceColor.array[3*index+k])throw Error('Bark colour mismatch');
-     verified++;present++
+     if(present!==tiers.reduce((s,l)=>s+l.leaf.count,0))throw Error('Duplicate tree')
     }
-    if(present!==tiers.reduce((s,l)=>s+l.leaf.count,0))throw Error('Duplicate tree')
+    if(total!==N)throw Error('Tree catalogue changed');
+    views++
    }
-   if(total!==N)throw Error('Tree catalogue changed');
-   views++
   }
- }
- if(!hidden)throw Error('Never exercised interactive tree culling');
- return {views,trees:N,verified,hidden}
+  if(!hidden||!skipped)throw Error('Never exercised interactive tree culling');
+  return {views,trees:N,verified,hidden,skipped}
  }
 }
 
