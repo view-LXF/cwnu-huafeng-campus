@@ -18,6 +18,14 @@ const campusFineLayers={
  d7Mortar:99,foam:175,sed10:193,sed10b:140,sed10c:166,
  wi10a:198,wi10d:263,w10Crown:231,w10Flower:262,metalbar11:183,rail8:195
 };
+// The economy renderer only shortens the reach of decorative layers.
+// Leave structural walls, terrain and the road surface continuous.
+const economyReach={
+ AC:145,frame:218,jamb:238,edging:187,curb:163,steel:239,lead:260,
+ hedge5:183,hedge6:183,wi10b:294,wi10c:311,wi10wood:317,glow:284,
+ stripe:208,chalk:190,d7Mortar:92,s12Wire:118,tjbSill:170,
+ w11Seal:127,w11Notice:168,ly12Sill:173,tj12Frame:192,metalbar11:123
+};
 function campusIsFine(v,i,spec){
  const x=v[i+3]-v[i],y=v[i+4]-v[i+1],z=v[i+5]-v[i+2];
  const a=v[i+6]-v[i],b=v[i+7]-v[i+1],c=v[i+8]-v[i+2];
@@ -95,32 +103,35 @@ function campusTrim(o,k,v,step,reach,lean){
  }
  geom.boundingSphere=new T.Sphere(c,Math.sqrt(r2)+margin);
  function select(cam){
-  const limited=reach>0&&!cam.isOrthographicCamera&&lean(cam);
+  const fast=quality===0&&!studioOpen&&!shotInProgress&&!frozen;
+  const cap=fast&&economyReach[k]?Math.min(reach||Infinity,economyReach[k]):reach;
+  const limited=cap>0&&!cam.isOrthographicCamera&&lean(cam);
   const factor=cam===camera?Math.max(1,Math.abs(cam.projectionMatrix.elements[5])*.5):
    cam===wetEye?.54:cam===waterView||cam===gymCam7?.76:.31;
   // Shorten the range of thin trim only when it falls below a pixel.
   // Main-pass stills and the shadow camera retain the default cutoffs.
   const interactive=limited&&cam===camera&&!frozen&&!shotInProgress&&!studioOpen;
-  const detail=interactive?clamp(renderHeight/880,.54,1):1;
-  const distance=limited?reach*factor*detail:0;
+  // A resolution change under load must never toggle entire rows of trim.
+  const detail=interactive?clamp(fullHeight/880,.54,1):1;
+  const distance=limited?cap*factor*detail:0;
   if(limited)campusEye.setFromMatrixPosition(cam.matrixWorld);
   const clip=campusFrustum(cam);
   let first=0,end=boxes.length;
   while(first<end&&(!clip.intersectsBox(boxes[first])||limited&&boxes[first].distanceToPoint(campusEye)>distance))first++;
   while(end>first&&(!clip.intersectsBox(boxes[end-1])||limited&&boxes[end-1].distanceToPoint(campusEye)>distance))end--;
-  if(end===first)geom.setDrawRange(0,0);
-  else geom.setDrawRange(first*step,Math.min(n,end*step)-first*step)
+  if(end===first)o.geometry.setDrawRange(0,0);
+  else o.geometry.setDrawRange(first*step,Math.min(n,end*step)-first*step)
  }
  // The map bake sees every face. Shadow passes and reflections have
  // their own projections and must never inherit the last camera range.
  o.onBeforeRender=(renderer,world,cam)=>{
-  if(world.overrideMaterial)geom.setDrawRange(0,n);
+  if(world.overrideMaterial)o.geometry.setDrawRange(0,n);
   else select(cam)
  };
  o.onBeforeShadow=(renderer,obj,viewCam,shadowCam)=>select(shadowCam)
 }
 function campusLean(cam){
- return quality===0||cam!==camera&&quality===1&&!shotInProgress&&!studioOpen&&!frozen
+ return quality===0||cam!==camera&&!shotInProgress&&!studioOpen&&!frozen
 }
 function addCampusSurface(k,values,makeNormals,lean=campusLean){
  const split=values.length>=36000&&!campusFixedOrder.has(k);
@@ -144,13 +155,26 @@ function addCampusSurface(k,values,makeNormals,lean=campusLean){
    geom.setAttribute('position',new T.BufferAttribute(v,3));
    if(makeNormals)makeNormals(geom,v);else geom.computeVertexNormals();
    const o=new T.Mesh(geom,m);
-   if(k==='grass'||k==='hills'||k==='lawn'||k==='turf'||k==='m8Turf')groundMeshes.push({mesh:o,k,base:m});
    o.castShadow=!['bridgepane','tnglass','grass','hills','stripe','chalk','road','glass','lake','skyglass'].includes(k);
    o.receiveShadow=true;o.matrixAutoUpdate=false;
-   if(split||v.length>=36000)campusTrim(o,k,v,step,reach,lean);
+   if(split||v.length>=36000||economyReach[k])campusTrim(o,k,v,step,reach,lean);
    if(k==='lake')lakeCoverage.bind(o);
    if(k==='gymMirror')gymCoverage.bind(o);
-   shareSurfaceVertices(geom);
+   // Share terrain positions across faces on integrated GPUs. Only normals
+   // change. Triangle order, heights, footprint and clipping spans are exact.
+   if(m.userData.plaster||['grass','hills','lawn','turf','m8Turf'].includes(k)){
+    let smooth=null;
+    if(compactGPU&&(k==='grass'||k==='hills')&&split&&v.length>=7200){
+     smooth=new T.BufferGeometry().setAttribute('position',geom.attributes.position).setAttribute('normal',geom.attributes.normal);
+     shareSurfaceVertices(smooth,true);
+     if(smooth.index)smooth.boundingSphere=geom.boundingSphere;
+     else smooth=null
+    }
+    groundMeshes.push({mesh:o,k,base:m,full:geom,smooth})
+   }
+   // Coplanar neighbouring windows can share a position but not local UVs.
+   if(roomGlass.has(k))panelCoordinates(geom);
+   else shareSurfaceVertices(geom);
    scene.add(o)
   }
  }
@@ -159,7 +183,7 @@ function addCampusSurface(k,values,makeNormals,lean=campusLean){
 // Reuse only bit-identical vertices in a spatial block. Compare the flat
 // normal too, so hard corners and both sides of every triangle survive.
 // drawRange still addresses the original sequence of triangle corners.
-function shareSurfaceVertices(g){
+function shareSurfaceVertices(g,smooth=false){
  const {position,normal}=g.attributes,n=position.count;
  if(n<96||n>65534)return;
  const word=a=>new Uint32Array(a.array.buffer,a.array.byteOffset,n*3);
@@ -169,20 +193,20 @@ function shareSurfaceVertices(g){
  let used=0;
  for(let i=0,j=0;i<n;i++,j+=3){
   const a=p[j],b=p[j+1],c=p[j+2],u=q[j],v=q[j+1],w=q[j+2];
-  let h=Math.imul(a,73856093)^Math.imul(b,19349663)^Math.imul(c,83492791)^u^v^w;
+  let h=Math.imul(a,73856093)^Math.imul(b,19349663)^Math.imul(c,83492791)^(smooth?0:u^v^w);
   h=(h^(h>>>16))&mask;
   for(;;){
    const hit=slots[h];
    if(!hit){source[used]=i;ids[i]=used;slots[h]=++used;break}
    const at=source[hit-1]*3;
-   if(a===p[at]&&b===p[at+1]&&c===p[at+2]&&u===q[at]&&v===q[at+1]&&w===q[at+2]){
+   if(a===p[at]&&b===p[at+1]&&c===p[at+2]&&(smooth||u===q[at]&&v===q[at+1]&&w===q[at+2])){
     ids[i]=hit-1;break
    }
    h=(h+1)&mask
   }
  }
  if(used*12>n*10)return;
- for(const a of [position,normal]){
+ for(const a of smooth?[position]:[position,normal]){
   const dest=new Float32Array(used*3),src=a.array;
   for(let i=0,j=0;i<used;i++){
    const k=3*source[i];dest[j++]=src[k];dest[j++]=src[k+1];dest[j++]=src[k+2]
@@ -190,6 +214,7 @@ function shareSurfaceVertices(g){
   g.setAttribute(a===position?'position':'normal',new T.BufferAttribute(dest,3))
  }
  g.setIndex(new T.BufferAttribute(ids,1))
+ if(smooth){g.deleteAttribute('normal');g.computeVertexNormals()}
 }
 
 // A visible shoreline polygon can still be hidden behind a hill or building.
@@ -198,7 +223,7 @@ function shareSurfaceVertices(g){
 function mirrorCoverage(){
  let query=null,waiting=false,recording=false,misses=0,modeAt='',lens=0,aspect=0;
  const eye=new V(),orientation=new T.Quaternion();
- const eligible=()=>renderer.capabilities.isWebGL2&&quality<2&&mode!=='fly'&&!studioOpen&&!frozen&&!shotInProgress;
+ const eligible=()=>renderer.capabilities.isWebGL2&&mode!=='fly'&&!studioOpen&&!frozen&&!shotInProgress;
  function bind(mesh){
   mesh.renderOrder=1;
   mesh.onBeforeRender=(r,s,cam)=>{

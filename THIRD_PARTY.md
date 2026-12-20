@@ -26,10 +26,11 @@
 本地改版基于 [yulia02221/cwnu-huafeng-campus](https://github.com/yulia02221/cwnu-huafeng-campus) 的《华凤漫游 XIII》。原单页 SHA-256 为 32f2e1c434b1df547e7a0bee4628b77bde41d1f088c1f455bf6d028adb420eb9。场景沿用原项目几何和地图数据，改版保留原程序及数据署名。
 
 - 晴昼、夕照与雨后、蓝调、微雨分别使用 [Kloofendal 48d Partly Cloudy Pure Sky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky)、[Rocky Ridge Pure Sky](https://polyhaven.com/a/rocky_ridge_puresky)、[Qwantani Dusk 2 Pure Sky](https://polyhaven.com/a/qwantani_dusk_2_puresky)、[Mud Road Pure Sky](https://polyhaven.com/a/mud_road_puresky)。从 4K HDR 取天空半球，压缩亮度并重新编码，运行时按天气调整色温、曝光和太阳方位。天空素材来自不同地区，并非南充当地的气象记录。
-- [Asphalt 02](https://polyhaven.com/a/asphalt_02) 沿用原沥青颜色，增加同套法线和粗糙度。[Bark Willow 02](https://polyhaven.com/a/bark_willow_02) 用于树干。以上来自 [Poly Haven](https://polyhaven.com/license)，发布为 CC0。
-- 人行铺装使用 ambientCG 的 [Paving Stones 131](https://ambientcg.com/view?id=PavingStones131)，按 [CC0](https://docs.ambientcg.com/license/) 提供。三套材质的 OpenGL 法线 XY 和粗糙度合并到各自的 RGB 贴图中。
+- 本分支高清材质取自 [Poly Haven 的 CC0 素材库](https://polyhaven.com/license)。Rob Tuytel 的 [Asphalt 02](https://polyhaven.com/a/asphalt_02) 和 [Plaster Grey 04](https://polyhaven.com/a/plaster_grey_04) 用于路面和墙面。Charlotte Baglioni 的 [Japanese Camphor Bark](https://polyhaven.com/a/japanese_camphor_bark)、[Leafy Grass](https://polyhaven.com/a/leafy_grass) 和 [Brick Pavement 03](https://polyhaven.com/a/brick_pavement_03) 用于树干、草地和铺砖。台阶及场地使用 Amal Kumar 的 [Brushed Concrete 03](https://polyhaven.com/a/brushed_concrete_03)，岸石使用 Dimitrios Savva 摄影、Rico Cilliers 处理的 [Rock Pitted Mossy](https://polyhaven.com/a/rock_pitted_mossy)。每套保留 2048 像素的颜色纹理，OpenGL 法线 XY 和粗糙度分别打包在另一张图的 R、G 和 B 通道。
+- 人行铺装保留 ambientCG 的 [Paving Stones 131](https://ambientcg.com/view?id=PavingStones131)。枝叶图集 `textures/sprigs.webp` 将 [Leaf Set 005](https://ambientcg.com/view?id=LeafSet005) 和 [Leaf Set 019](https://ambientcg.com/view?id=LeafSet019) 的叶片颜色、透明度与程序生成的枝条组合，重新排布和调色。以上按 [CC0](https://docs.ambientcg.com/license/) 提供。
+- `data/pedestrian.json` 的头颈和手部截取自 [MakeHuman 核心网格 base.obj](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/3dobjs/base.obj)，经坐标变换、三角化及量化得到。原文件头注明 2020 年 9 月依 CC0 公开。详见 [MakeHuman 许可](https://www.makehumancommunity.org/about/license.html)。行人使用虚构的外观、发型和衣物，未使用真实人物照片。
 - [国际在线四川的校园图集](https://sc.cri.cn/20240428/869566d4-85d3-bd6c-4ed8-21fcf5303e1c.html) 仅用于对照湖岸色调、林荫道和花木密度。未嵌入新闻图片、游戏截图或商业游戏资产。
-- 车辆为程序构建的虚构车型，车牌为装饰文字。校外补植为程序生成的环境示意。音效由 Web Audio 合成。精选缩略图均来自本程序自身的实时渲染。
+- 车辆为程序构建的虚构车型，车牌为装饰文字。商品、菜单、窗内陈设、球网、灯具和校外补植为环境示意，无法用于核对商户经营、建筑内部或设备规格。菜单由浏览器用系统字体实时绘制。音效由 Web Audio 合成。精选缩略图均来自本程序自身的实时渲染。
 
 ## Three.js 许可全文
 

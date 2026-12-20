@@ -12,6 +12,10 @@ parser.add_argument(
     "--light", choices=(0, 1, 2, 3, 4), default=1, type=int, help="0 sunset, 1 day, 2 twilight, 3 rain, 4 after rain"
 )
 parser.add_argument("--gallery", action="store_true", help="Use the XIII stills list instead")
+parser.add_argument(
+    "--width", type=int, choices=(1280, 1920, 2560, 3840), default=2560,
+    help="Output width in pixels at 16:9. Set 3840 for UHD.",
+)
 parser.add_argument("--channel", default="chrome", help="Chrome or msedge")
 parser.add_argument("--model", type=Path, default=Path("build/index.html"))
 parser.add_argument("--out", type=Path, default=Path("build/stills"))
@@ -32,20 +36,27 @@ with sync_playwright() as pw:
     page.context.set_offline(True)
     page.goto(args.model.resolve().as_uri(), timeout=120000)
     page.wait_for_function("window.ready", timeout=120000)
-    page.evaluate("""()=>{
+    page.evaluate("""width=>{
         frozen=true;
         Object.defineProperty(performance,'now',{value:()=>4100});
         $('ui').classList.add('gone');
         if(typeof setQuality==='function'&&quality!==2)setQuality(2);
+        const height=width*9/16;
+        if(typeof frameLimit==='number'&&width>frameLimit)throw Error('Unsupported render size');
+        if(typeof setFrameSize==='function'){
+            setFrameSize(width,height);
+            shotInProgress=true;
+            return;
+        }
         renderer.setPixelRatio(1);
-        renderer.setSize(2560,1440,false);
+        renderer.setSize(width,height,false);
         // Newer viewers render the world to an intermediate HDR target first.
         if(typeof renderWidth!=='undefined'){
-            renderWidth=2560; renderHeight=1440;
+            renderWidth=width; renderHeight=height;
             filmFX?.resize(renderWidth,renderHeight);
             shotInProgress=true;
         }
-    }""")
+    }""", args.width)
     for n, light in pairs:
         url = page.evaluate(
             """([n,t])=>{

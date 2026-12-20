@@ -4,6 +4,26 @@ function seeded(n){
  return ()=>((n=Math.imul(n,1664525)+1013904223>>>0)/4294967296)
 }
 const avenue=(u,v)=>[384.5+u*.99169+v*.12864,-627.6-u*.12864+v*.99169];
+// Match the 1 m horizontal slab segments and the longer metal inlays
+// to the continuous road grade, without changing the steps at either end.
+function fitAvenue(k,vertices){
+ const joint=k==='curb';
+ if(!joint&&k!=='stone'&&k!=='tread')return vertices;
+ const c=Math.cos(.129),s=Math.sin(.129);
+ for(let i=0;i<vertices.length;i+=3){
+  const x=vertices[i]-384.5,z=vertices[i+2]+627.6;
+  if(x< -5||x>43||z<61||z>262)continue;
+  const u=Math.abs(x*c-z*s),v=x*s+z*c;
+  if(v<63.4||v>260.6)continue;
+  const height=9.26+3*clamp((233-v)/169,0,1),rise=vertices[i+1]-height;
+  if(joint){
+   const edge=Math.abs(u-4*Math.round(u/4));
+   if(u>8.04||Math.abs(edge-.0275)>.002||Math.abs(v-Math.round(v))>.002||Math.abs(rise)>.06)continue;
+   vertices[i+1]=height+(rise>-.018?.002:-.04)
+  }else if(Math.abs(u-9)<.002&&Math.abs(rise)<.011)vertices[i+1]=height
+ }
+ return vertices
+}
 // Terrain-draped verges can extend straight up the two abutments. Only
 // reject steep sidewalk faces inside the embankment, never the deck or lane.
 let omittedVergeTriangles=0;
@@ -32,9 +52,10 @@ function cleanAbutments(vertices){
  return vertices.subarray(0,end)
 }
 let rainVeil,pointsLamp,fieldDetails=[],blueHour,drizzle;
-const vehicleTints=[0xe45229,0x08737c,0xc4cdd0,0x2b3550,0x8f2031];
+const vehicleTints=[0xc93718,0x096571,0xc4cdd0,0x2b3550,0x8f2031];
 let paintIndex=0;
 function setPaint(i){
+ stability?.reset();
  wetHistory.mood=-1;
  paintIndex=(i+vehicleTints.length)%vehicleTints.length;
  const body=car.getObjectByName('Pearl body');
@@ -131,6 +152,7 @@ function addBeds(){
  const rng=seeded(813),leaf=clusterGeometry(rng),petal=clusterGeometry(rng,true);
  const m=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
  m.onBeforeCompile=s=>{
+  receiveCampusShadow(s);
   s.uniforms.wind=clock;s.vertexShader='uniform float wind;\n'+s.vertexShader.replace('#include <begin_vertex>',`
   #include <begin_vertex>
   transformed.x+=.012*position.y*sin(wind*1.95+position.x*15.+instanceMatrix[3].z*.56);`);
@@ -152,7 +174,7 @@ function addBeds(){
     if(u<11.5){
      for(let row=0;row<3;row++){
       const [fx,fz]=avenue(sg*(11.04+.11*rng()),v+rng()*.33);
-      plant(fx,h+.14+row*.34+rng()*.085,fz,.51+rng()*.22,.7,false,-sg*.815)
+      plant(fx,h+.135+row*.318+rng()*.085,fz,.51+rng()*.22,.695,false,sg*1.17)
      }
     }
    }
@@ -242,8 +264,8 @@ function addLeafLitter(){
  const o=new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));o.receiveShadow=true;scene.add(o)
 }
 function vehicleDetails(){
- const cv=document.createElement('canvas');cv.width=512;cv.height=144;
- const c=cv.getContext('2d');c.fillStyle='#15528d';c.fillRect(0,0,512,144);c.strokeStyle='#d9edff';c.lineWidth=5;c.strokeRect(7,7,498,130);
+ const cv=document.createElement('canvas');cv.width=1024;cv.height=288;
+ const c=cv.getContext('2d');c.scale(2,2);c.fillStyle='#15528d';c.fillRect(0,0,512,144);c.strokeStyle='#d9edff';c.lineWidth=5;c.strokeRect(7,7,498,130);
  c.fillStyle='#eef6ff';c.font='bold 86px "Microsoft YaHei",sans-serif';c.textAlign='center';c.fillText('华 凤 · 1946',256,102,467);
  const tex=new T.CanvasTexture(cv);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;
  const plate=new T.Mesh(new T.PlaneGeometry(.451,.126),new T.MeshStandardMaterial({map:tex,roughness:.32,emissiveMap:tex,emissive:0x888888}));
@@ -255,16 +277,19 @@ function vehicleDetails(){
  label.position.set(0,.726,2.184);car.add(label);
  setPaint(0);installSuspension()
 }
-function createLandscape(){makeOptics();addBeds();addLeafLitter();vehicleDetails()}
+function createLandscape(){
+ makeOptics();addBeds();addLeafLitter();streetFixtures();goalNets();vehicleDetails();
+ teaCounter();produceDisplay()
+}
 function updateWeather(){
  if(!rainVeil)return;
  rainVeil.visible=tod===3;pointsLamp.visible=tod!==1;
  const lamp=car?.getObjectByName('Running lights');
  if(lamp)lamp.material.emissiveIntensity=tod===2?4.2:tod===3?2.55:.61
 }
-function livingCampus(){treeRange();
+function livingCampus(){treeRange();localVisibility();
  pointsLamp.material.uniforms.height.value=renderHeight;
- const reach=quality===2?115:quality===1?85:24;
+ const reach=quality===2?92:quality===1?64:17;
  const crease=quality===2?42:quality===1?24:8;
  for(const o of fieldDetails){
   const d=o.boundingSphere.center.distanceToSquared(camera.position),r=o.boundingSphere.radius;
@@ -302,23 +327,26 @@ function crownFans7(src,stride=1,scale=1){
 function registerStand(leaf,bark,kind){
  if(!standGeometry.has(kind)){
   const src=leaf.geometry,b=bark.geometry;
-  const trunk=new T.BufferGeometry();
-  for(const name of ['position','normal'])trunk.setAttribute(name,new T.BufferAttribute(b.attributes[name].array.slice(0,42*3),3));
+  const trunk=b.userData.pole;
+  // Below a pixel, cross two tapered silhouettes instead of processing
+  // fourteen nearly coincident triangles per trunk.
   const hollow=new T.BufferGeometry(),stems=[];
-  for(let i=0;i<7;i+=2)for(const j of [0,1,2])stems.push(...b.attributes.position.array.slice((i*6+j)*3,(i*6+j+1)*3));
+  for(const [x,z] of [[.017,0],[0,.017]])stems.push(-x,-.065,-z,x,-.065,z,0,kind===1?.94:.79,0);
   hollow.setAttribute('position',new T.Float32BufferAttribute(stems,3));hollow.computeVertexNormals();
   const limbs=src=>standMesh7(src,6,[0,1,2,5],[0,1,2,2,1,3]);
   const pole=limbs(trunk);
-  standGeometry.set(kind,[[crownFans7(src),limbs(b)],[crownFans7(src,2,1.16),pole],[crownFans7(src,5,1.31),pole],[crownFans7(src,8,1.57),hollow]])
+  standGeometry.set(kind,[[crownFans7(src),limbs(b)],[crownFans7(src,3,1.36),pole],[crownFans7(src,9,1.89),hollow],[crownFans7(src,17,2.27),hollow]])
  }
  // Batch by species and detail, rather than by an entire neighbourhood.
  // Each tree occupies one slot. A level change swaps at most two instances.
  const n=leaf.count,tiers=[];
  for(const [crown,stem] of standGeometry.get(kind)){
   const a=new T.InstancedMesh(crown,leaf.material,n),b=new T.InstancedMesh(stem,bark.material,n);
+  a.customDepthMaterial=treeDepth(true);b.customDepthMaterial=treeDepth(false);
   a.instanceMatrix.setUsage(T.DynamicDrawUsage);
   b.instanceMatrix=a.instanceMatrix;
   a.instanceColor=new T.InstancedBufferAttribute(new Float32Array(n*3),3).setUsage(T.DynamicDrawUsage);
+  b.instanceColor=new T.InstancedBufferAttribute(new Float32Array(n*3),3).setUsage(T.DynamicDrawUsage);
   for(const o of [a,b]){
    o.castShadow=o.receiveShadow=true;o.frustumCulled=o.matrixAutoUpdate=o.visible=false;
    o.boundingSphere=new T.Sphere(new V(),5000);o.count=0;scene.add(o)
@@ -326,17 +354,20 @@ function registerStand(leaf,bark,kind){
   const lot={leaf:a,bark:b,kind,lod:tiers.length,distance:Infinity,order:new Uint32Array(n),min:n,max:0};
   woodLots.push(lot);tiers.push(lot)
  }
- stands7.push({leaf,tiers,levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
+ stands7.push({leaf,bark,tiers,levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
 }
 const stands7=[],standPoint7=new V(1e6,1e6,1e6);
-const standBands7=[[38,127,284],[182,441,808],[293,782,1200]];
+const standBands7=[[22,99,260],[59,281,694],[90,423,1012]];
 const standForward7=new V(),standAxis7=new V();
 let standQuality7=-1,standHalf7=0;
 function changeTree7(src,lot,slot,id){
  const a=lot.leaf,orig=src.leaf;
  lot.order[slot]=id;src.slots[id]=slot;
  for(let i=slot*16,j=id*16;i<slot*16+16;)a.instanceMatrix.array[i++]=orig.instanceMatrix.array[j++];
- for(let i=slot*3,j=id*3;i<slot*3+3;)a.instanceColor.array[i++]=orig.instanceColor.array[j++];
+ for(let i=slot*3,j=id*3;i<slot*3+3;i++,j++){
+  a.instanceColor.array[i]=orig.instanceColor.array[j];
+  lot.bark.instanceColor.array[i]=src.bark.instanceColor.array[j]
+ }
  lot.min=Math.min(slot,lot.min);lot.max=Math.max(slot+1,lot.max)
 }
 function treeRange(bake=false){
@@ -359,8 +390,8 @@ function treeRange(bake=false){
    const x=matrices[j]-p.x,y=matrices[j+1]+4-p.y,z=matrices[j+2]-p.z;
    const d=x*x+y*y+z*z;
    const from=levels[i];
-   let to=bake?0:d>c?3:d>b?2:d>a?1:0;
-   if(trim&&d>390*390&&x*standAxis7.x+y*standAxis7.y+z*standAxis7.z<Math.sqrt(d)*cutoff)to=4;
+   let to=bake?1:d>c?3:d>b?2:d>a?1:0;
+   if(trim&&d>147*147&&x*standAxis7.x+y*standAxis7.y+z*standAxis7.z<Math.sqrt(d)*cutoff)to=4;
    if(to!==from){
     if(!changed&&to<4&&from<4&&Math.abs(to-from)===1&&Math.abs(Math.sqrt(d)-bands[Math.min(to,from)])<6)to=from;
     else{
@@ -379,7 +410,7 @@ function treeRange(bake=false){
    lot.distance=Math.sqrt(lot.distance);
    b.count=a.count;a.visible=b.visible=a.count>0;
    if(lot.min<lot.max){
-    for(const attr of [a.instanceMatrix,a.instanceColor]){
+    for(const attr of [a.instanceMatrix,a.instanceColor,b.instanceColor]){
      const old=attr.updateRanges[0],begin=lot.min*attr.itemSize,end=lot.max*attr.itemSize;
      if(old){
       const finish=Math.max(end,old.start+old.count);
@@ -485,8 +516,9 @@ const cabinProbe={map:{value:null},previous:{value:null},weight:{value:0},fade:{
 // photos and high quality still populate the car probe before the mirrors.
 let mirrorWork=false;
 function renderReflections(){
+ paneMirror.paneWeight.value=0;
  const c=cabinProbe,road=wetUniforms.roadFactor;
- const later=quality===1&&!shotInProgress&&!frozen&&car.visible&&cameraRig!==2&&
+ const later=quality>0&&!shotInProgress&&!frozen&&car.visible&&cameraRig!==2&&
   c.map.value&&c.mood===tod&&car.position.distanceToSquared(c.last)<=256;
  mirrorWork=sun.shadow.needsUpdate;
  road.value=-1;
@@ -498,12 +530,13 @@ function renderReflections(){
   try{road.value=-1;refreshCoachwork(mirrorWork)}
   finally{road.value=factor}
  }
+ reflectFacade()
 }
 function refreshCoachwork(busy=false){
  const c=cabinProbe;
  if(!car.visible||quality===0||cameraRig===2){c.weight.value=0;return}
  if(!c.eye){
-  const buffer=()=>new T.WebGLCubeRenderTarget(160,{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
+  const buffer=()=>new T.WebGLCubeRenderTarget(256,{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
   c.front=buffer();c.back=buffer();c.history=buffer();c.eye=new T.CubeCamera(.36,335,c.back);
   // CubeCamera.update() normally orients the six children on first use.
   c.eye.coordinateSystem=renderer.coordinateSystem;c.eye.updateCoordinateSystem()
@@ -519,7 +552,7 @@ function refreshCoachwork(busy=false){
   c.weight.value=photo?1:Math.min(1,c.weight.value+.25);
   c.fade.value=photo?1:Math.min(1,c.fade.value+.25);
   if(!c.face&&moved<(photo?.0001:quality===2?2.5:8.6))return;
-  if(!photo&&quality===1){
+  if(!photo){
    const age=clock.value-c.stamp;
    // Skip at most one additional frame. A continuously visible lake
    // cannot starve the cubemap, even when the display cadence is low.
@@ -544,7 +577,7 @@ function refreshCoachwork(busy=false){
    renderer.setRenderTarget(c.back,c.face);
    renderer.render(scene,c.eye.children[c.face]);c.face++
   }while(photo&&c.face<6);
-  c.wait=2;c.stamp=clock.value;
+  c.wait=quality===2?0:2;c.stamp=clock.value;
   if(c.face===6){
    c.face=0;
    c.previous.value=c.map.value;c.map.value=c.back.texture;
@@ -570,7 +603,8 @@ function secondaryPass(cube){
  for(const lot of woodLots){
   const far=cube?305:quality===0?380:quality===1?565:815;
   if(lot.distance>far){skip(lot.leaf);skip(lot.bark);continue}
-  const tier=cube||quality===0?(lot.distance>95?3:1):(lot.distance>236?3:lot.distance>66?2:quality===2?0:1);
+  const exact=quality===2&&(shotInProgress||studioOpen||frozen);
+  const tier=cube||quality===0?(lot.distance>95?3:1):(lot.distance>236?3:lot.distance>66?2:exact?0:1);
   if(quality<2&&lot.distance>285)skip(lot.bark);
   if(tier<=lot.lod)continue;
   const p=standGeometry.get(lot.kind)[tier];simplifiedStands.push(lot);

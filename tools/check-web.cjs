@@ -24,7 +24,7 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   await shot('start');
   const click=async sel=>page.locator(sel).click({timeout:12000});
   await page.keyboard.press('f');await shot('search');
-  ok(await evaluate(()=>$('places').open&&$('query').value===''&&$('results').querySelectorAll('img').length===8&&Array.from($('results').querySelectorAll('img')).every(o=>o.naturalWidth>160)),'keyboard search and eight embedded thumbnails');
+  ok(await evaluate(()=>$('places').open&&$('query').value===''&&scenes.length===12&&$('results').querySelectorAll('img').length===scenes.length&&Array.from($('results').querySelectorAll('img')).every(o=>o.naturalWidth===576&&o.naturalHeight===324)),'keyboard search and twelve embedded thumbnails');
   await page.locator('#query').fill('通贤桥');await page.locator('#query').press('Enter');ok(await evaluate(()=>idx===12&&!$('places').open),'location search');
   await click('#drive');await shot('bridge');
   ok(await evaluate(()=>mode==='drive'&&car.visible&&car.userData.hfWheels.length===4),'four wheels active');
@@ -64,7 +64,10 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   ok(await evaluate(()=>!$('guides').hidden&&renderer.toneMappingExposure<moods[tod][11]),'thirds grid and EV change');
   const lensSave=page.waitForEvent('download');await page.keyboard.press('p');const lensPhoto=await lensSave;
   const file='tests/'+tag+'_export.png';await lensPhoto.saveAs(file);const png=fs.readFileSync(file);
-  ok(png.readUInt32BE(16)===2560&&Math.abs(png.readUInt32BE(20)-1440)<2&&png.length>200000,'full resolution photo '+png.readUInt32BE(16)+' x '+png.readUInt32BE(20));
+  ok(png.readUInt32BE(16)===3840&&png.readUInt32BE(20)===2160&&png.length>200000,'UHD photo '+png.readUInt32BE(16)+' x '+png.readUInt32BE(20));
+  await click('#photoRes');
+  ok(await evaluate(()=>photoSize()[0]===2560&&$('sizeHint').textContent.startsWith('2560')),'switch photo size');
+  await click('#photoRes');
   await page.keyboard.press('Escape');await shot('afterPhoto');
   ok(await evaluate(()=>!studioOpen&&mode==='drive'&&renderer.toneMappingExposure===moods[tod][11]&&optics.value.y===0&&renderWidth===renderer.domElement.width&&renderWidth<2560&&$('studio').hidden),'exit studio and restore canvas, exposure and drive mode');
   await evaluate(()=>{setQuality(0);light(1);jump(1);$('showTouch').click()});
