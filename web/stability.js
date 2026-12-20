@@ -150,17 +150,23 @@ function createStability(film){
     // and the close chase camera respond faster than a stable distant facade.
     float expand=up?(.09+.18*range)*(1.-.92*max(travel,nearField)):
      ${desktop?'.012+.045*range':'(.082+.17*range)*(1.-.89*max(travel,nearField))'};
-    vec3 oldColor=clamp(stored.rgb,lo-expand,hi+expand);
     // During a turn, a pixel on a distant leaf can alternate between
     // canopy and sky, even when the same world ray stays visible. Trust
     // history only inside the current colour envelope, far from nearby
     // silhouettes. Baseline measures translation in focal-length pixels.
-    vec3 excess=abs(stored.rgb-clamp(stored.rgb,lo,hi));
+    vec3 gap=stored.rgb-clamp(stored.rgb,lo,hi);
+    vec3 excess=abs(gap);
     float beyond=max(excess.x,max(excess.y,excess.z));
-    float overlap=travel*smoothstep(.30,.43,min(expected,front));
-    overlap*=(1.-smoothstep(.12,1.7,baseline/max(z,1.)))*(1.-smoothstep(.022,.124,beyond));
-    disocclusion*=1.-.93*overlap;
-    float moving=travel*(.12+.26*nearField)+nearField*.17;
+    float tint=max(gap.x,max(gap.y,gap.z))-min(gap.x,min(gap.y,gap.z));
+    float overlap=smoothstep(.06,.56,v)*smoothstep(.30,.43,min(expected,front));
+    overlap*=1.-smoothstep(.16,1.7,baseline/max(z,1.));
+    // A newly-visible object normally changes chroma. Refuse saturated
+    // trails sooner than a small change in luma across a fine silhouette.
+    overlap*=1.-max(smoothstep(.049,.184,tint),smoothstep(.103,.28,beyond));
+    disocclusion*=1.-.989*overlap;
+    expand+=.048*travel*overlap;
+    vec3 oldColor=clamp(stored.rgb,lo-expand,hi+expand);
+    float moving=travel*(.12+.26*nearField-.055*overlap)+nearField*.17;
     float reject=${desktop?
      'disocclusion*(.31+.6*travel)+.21*smoothstep(.16,.53,change)':
      'disocclusion*(.08+.85*travel)+.025*smoothstep(.16,.53,change)'};
@@ -237,8 +243,13 @@ function createStability(film){
     vec3 mean=(sampleAt(coord-a)+sampleAt(coord+a)+sampleAt(coord-b)+sampleAt(coord+b))*.25;
     // Counteract repeated resampling of thin lines during a pan. Bound
     // the correction so a white mullion does not grow a bright outline.
-    float limit=compactMotion?.031:.029;
-    c+=clamp((c-mean)*(compactMotion?.38:.24),vec3(-limit),vec3(limit));
+    float limit=compactMotion?.039:.029;
+    // Recover moderate contrast during motion. Leave smooth gradients
+    // alone and cap correction on black/white edges and thin highlights.
+    vec3 detail=c-mean;
+    float strength=dot(abs(detail),vec3(.25,.6,.15));
+    float gain=compactMotion?mix(.38,.77,smoothstep(.005,.063,strength)):.24;
+    c+=clamp(detail*gain,vec3(-limit),vec3(limit));
    }
    c=clamp(c,0.,1.);
    if(cache){gl_FragColor=vec4(c,center.a);return;}

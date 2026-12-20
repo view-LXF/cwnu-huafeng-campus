@@ -10,14 +10,18 @@ function announce(s){
 function updateSizeLabel(){
  $('uhdSize').textContent=fixedUHD?fullWidth+' × '+fullHeight+' · 暂停动态分辨率':'自动切至精细档，建议使用独立显卡'
 }
+function qualityDescription(level,stable,film){
+ const detail=['适合核显和手机。保留远处树冠。','最高约 410 万像素。','随负载调整，最高 4K。增强树冠、阴影和湖面倒影。摄影默认导出 4K。'][level];
+ const light=level?(film?'开启环境光遮蔽和柔光。':'当前使用基础光照。'):'';
+ return detail+light+(stable?'远景防闪已开启。':'远景防闪未启用，需要 WebGL 2。')
+}
 function syncHUD(){
  if(!hudActive)return;
  $('time').innerHTML=icon(weatherIcons[tod])+moods[tod][0];
  $('time').title='光线与天气（T 切换）';
  [...$('weatherOptions').children].forEach((el,i)=>{el.classList.toggle('on',i===tod);el.setAttribute('aria-pressed',i===tod)});
  [...$('levels').children].forEach((el,i)=>{el.classList.toggle('on',i===quality);el.setAttribute('aria-pressed',i===quality)});
- $('spec').textContent=['适合核显和手机。保留远处树冠，转向时抑制闪烁。','最高约 410 万像素，开启远景防闪、动态光照和环境遮蔽。','随窗口和负载调整，最高 4K。增强树冠、阴影和湖面倒影。摄影默认导出 4K。'][quality];
- if(quality&&!filmFX)$('spec').textContent+=' 当前设备改用基础光照。';
+ $('spec').textContent=qualityDescription(quality,!!stability,!!filmFX);
  $('film').innerHTML=icon(playing?'stop':'film')+(playing?'结束巡游':'电影巡游');
  $('film').classList.toggle('active',playing);
  $('film').setAttribute('aria-pressed',playing);
