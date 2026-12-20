@@ -1,11 +1,56 @@
-// All coordinates are fractions of tree height. Each spray starts at a fork.
-// The three broadleaf scans and one conifer spray share a single alpha atlas.
-function sprigUV(out,index,u,v){
- out.push(((index&1)+u)*.5,((index<2?1:0)+v)*.5)
+// Every level starts with the same three-dimensional crown. Add side
+// branches and individual shoots as the tree gets closer. Canvas bakes a
+// handful of leaf clusters once, using the four original CC0 sprig scans.
+// Texture coordinates in [2,3] address the cluster atlas in all passes.
+function sprigUV(out,index,u,v,cluster=false){
+ const margin=cluster?.006:.002;
+ u=margin+u*(1-2*margin);v=margin+v*(1-2*margin);
+ out.push((cluster?2:0)+((index&1)+u)*.5,((index<2?1:0)+v)*.5)
+}
+function prepareLeafMaps(){
+ const source=tiles.sprigs,random=seeded(52187);
+ const atlas=document.createElement('canvas'),side=512;
+ atlas.width=atlas.height=side*2;
+ const g=atlas.getContext('2d'),cell=source.image.width/2;
+ g.imageSmoothingQuality='high';
+ for(let k=0;k<4;k++){
+  const pine=k===3;
+  g.save();g.translate((k%2)*side,Math.floor(k/2)*side);
+  g.beginPath();g.rect(5,5,side-10,side-10);g.clip();
+  // Layers run from the sheltered interior to the sunlit ends. A few
+  // gaps between sub-branches let the sky through even on the inner shell.
+  for(let j=0;j<33;j++){
+   const a=(j+k)*2.399963+random()*.31;
+   const radius=Math.sqrt((j*13%33+.5)/33);
+   const y=.50+.323*radius*Math.sin(a);
+   const x=.5+.327*radius*Math.cos(a)*(pine?.26+1.04*y:1);
+   const len=(.26+.135*random())*(pine?.88:1);
+   const w=len*(.78+.29*random()),index=pine?3:Math.floor(3*random());
+   g.save();g.translate(x*side,y*side);
+   g.rotate(pine?(x-.5)*5.1+(random()-.5)*.61:a+1.27+random()*.62);
+   g.drawImage(source.image,(index%2)*cell,Math.floor(index/2)*cell,cell,cell,
+    -.5*w*side,-.5*len*side,w*side,len*side);
+   g.restore();
+   if(j===13||j===23){
+    g.globalCompositeOperation='source-atop';g.fillStyle='rgba(9,25,23,.20)';
+    g.fillRect(0,0,side,side);g.globalCompositeOperation='source-over'
+   }
+  }
+  g.restore()
+ }
+ tiles.boughs=new T.CanvasTexture(atlas);
+ for(const map of [source,tiles.boughs]){
+  // Average associated colour and coverage together in the mip chain.
+  // Undo association before converting to linear light in the shader.
+  map.colorSpace=T.NoColorSpace;map.premultiplyAlpha=true;
+  map.wrapS=map.wrapT=T.ClampToEdgeWrapping;
+  map.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),compactGPU?2:4);
+  map.minFilter=T.LinearMipmapLinearFilter;map.needsUpdate=true
+ }
 }
 function crownGeometry(kind){
  const pine=kind===1,shrub=kind===4,random=seeded(7397+kind*47);
- const p=[],uv=[],normal=[],wood=[],barkNormals=[],tips=[];
+ const p=[],uv=[],normal=[],wood=[],barkNormals=[],tips=[],shoots=[];
  function branch(a,b,r0,r1,sides){
   const axis=b.clone().sub(a).normalize(),u=axis.clone().cross(new V(0,0,1)).normalize(),v=axis.clone().cross(u);
   function edge(o,r,i){
@@ -60,97 +105,185 @@ function crownGeometry(kind){
    const root=start.clone().addScaledVector(dir,spread*(.12+.22*random()));
    root.y+=.012+random()*(pine?.025:.049);
    branch(start,root,.0032,.00095,3);
-   const length=(pine?.2-.082*t:.215+.068*random())*(.86+random()*.32);
-   const lift=pine?-.21+.67*random():.08+.86*random()+t*.35;
+   const length=(pine?.188-.078*t:.175+.055*random())*(.85+random()*.32);
+   const lift=pine?-.28+.78*random():.26+.94*random()+t*.29;
    tips.push({root,dir,length,lift})
   }
  }
- // Interleave branches at all heights so distance thinning preserves the outline.
- for(let j=0;j<tips.length;j++){
-  const {root,dir,length,lift}=tips[(j*29)%tips.length];
-  const across=new V(-dir.z,0,dir.x);
-  const up=new V(0,1,0);
-  const stem=dir.clone().multiplyScalar(Math.cos(lift)).addScaledVector(up,Math.sin(lift));
-  across.applyAxisAngle(stem,(random()-.5)*2.84);
-  const outward=stem.clone().cross(across);
-  const width=length*(pine?.44:.42+random()*.19);
-  const sprig=pine?3:Math.floor(random()*3);
+ // A bowed patch with smooth normals contributes volume from both sides.
+ // The point at the foot of a shoot is its collapse target at the LOD seam.
+ const up=new V(0,1,0);
+ function spray(root,dir,length,lift,width,roll,cell,layer,cluster){
+  const axis=dir.clone().multiplyScalar(Math.cos(lift)).addScaledVector(up,Math.sin(lift));
+  const across=new V(-dir.z,0,dir.x).applyAxisAngle(axis,roll);
+  const outward=axis.clone().cross(across);
+  const centre=pine?.55:shrub?.43:.62;
+  const bend=cluster?.21:.16;
   for(const [x,y] of [[-1,0],[1,0],[0,.5],[1,0],[1,1],[0,.5],[1,1],[-1,1],[0,.5],[-1,1],[-1,0],[0,.5]]){
-   const tip=root.clone().addScaledVector(stem,length*y).addScaledVector(across,width*x);
-   tip.addScaledVector(outward,.14*length*(1-x*x));
-   tip.y-=y*y*length*.17;
-   const n=new V(tip.x,.055+(tip.y-.49)*.82,tip.z).normalize();
-   n.addScaledVector(across,.39*x).addScaledVector(stem,.37*(y-.3)).normalize();
-   p.push(...tip.toArray());normal.push(...n.toArray());sprigUV(uv,sprig,.5+.5*x,y)
+   const v=root.clone().addScaledVector(axis,length*(y-.045)).addScaledVector(across,width*x);
+   v.addScaledVector(outward,bend*length*(1-x*x));
+   if(!cluster)v.y-=y*y*length*.129;
+   const n=new V(v.x,.073+(v.y-centre)*.97,v.z);
+   n.addScaledVector(across,.058*x).addScaledVector(axis,.077*(y-.4)).normalize();
+   p.push(...v.toArray());normal.push(...n.toArray());sprigUV(uv,cell,.5+.5*x,y,cluster);
+   shoots.push(root.x,root.y,root.z,layer)
   }
  }
+ const ring=(a)=>new V(Math.cos(a),0,Math.sin(a)),r=seeded(61217+kind*37);
+ const cell=()=>pine?3:Math.floor(r()*3);
+ // The three tilted meridians and three oblique lobes survive at every
+ // distance. Keep the cap visible from above as well as across the lake.
+ for(let i=0;i<3;i++){
+  const a=i*2.0944+kind,dir=ring(a);
+  const root=new V(0,shrub?.012:pine?.215:.31,0).addScaledVector(dir,-.051);
+  spray(root,dir,pine?.82:.702+.047*r(),1.39+.079*r(),
+   (pine?.302:.359)*(.92+.095*r()),(r()-.5)*.34,cell(),0,true)
+ }
+ for(let i=0;i<3;i++){
+  const dir=ring(.94+2.0944*i+kind);
+  const root=new V(0,(shrub?.17:pine?.32:.485)+i*.098,0).addScaledVector(dir,-.205);
+  spray(root,dir,pine?.457:.574,.21+r()*.34,(pine?.229:.31)-i*.023,
+   (r()-.5)*.78,cell(),0,true)
+ }
+ const ends=[0,0,0,p.length/3];
+ // Fill distinct sectors from low limbs to the leader. Never trade the top
+ // of the tree for fewer faces, or enlarge an isolated textured rectangle.
+ for(let i=0;i<10;i++){
+  const t=(i+.5)/10,dir=ring(2.39996*i+kind*.73+r()*.24);
+  const root=new V(0,(shrub?.078:pine?.245:.342)+t*(pine?.56:.406),0);
+  root.addScaledVector(dir,pine?.056:.102+.055*Math.sin(t*2.7));
+  const len=pine?.30-.142*t:.265+.038*r();
+  spray(root,dir,len,pine?.07+.36*t:.44+.78*t+r()*.27,len*(.61+.105*r()),
+   (r()-.5)*1.96,cell(),3,true)
+ }
+ ends[2]=p.length/3;
+ // Two complete sweeps of the branch skeleton in the middle distance.
+ // Generate each remaining shoot only once. All levels use exact prefixes.
+ for(let j=0;j<tips.length;j++){
+  const arm=j%arms,index=4*arm+((Math.floor(j/arms)+arm*3)%4);
+  const {root,dir,length,lift}=tips[index];
+  spray(root,dir,length,lift,length*(pine?.48:.46+r()*.159),
+   (r()-.5)*2.96,cell(),j<2*arms?2:1,false);
+  if(j+1===2*arms)ends[1]=p.length/3
+ }
+ ends[0]=p.length/3;
  const geometry=(xyz,normals)=>new T.BufferGeometry()
   .setAttribute('position',new T.Float32BufferAttribute(xyz,3))
   .setAttribute('normal',new T.Float32BufferAttribute(normals,3));
  const trunkMesh=geometry(wood,barkNormals);
  trunkMesh.userData.pole=geometry(pole,poleNormals);
- return [geometry(p,normal).setAttribute('uv',new T.Float32BufferAttribute(uv,2)),trunkMesh]
+ const leaves=geometry(p,normal).setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  .setAttribute('shoot',new T.Float32BufferAttribute(shoots,4));
+ leaves.userData.ends=ends;
+ return [leaves,trunkMesh]
 }
-// Use the same bend on woody and leafy parts so branch tips stay attached.
+// Keep coordinates relative to the main eye in all mirror and shadow passes.
+// Distance detail finishes retracting before the CPU swaps instance slots.
+// The remaining ten metres cover hysteresis and the 3 m update deadband.
+const foliageEye={value:new V()},foliageBands={value:new V()};
+const plantUniforms=`
+ uniform vec3 foliageEye;
+ uniform vec3 foliageBands;
+ uniform float clock;`;
 const treeBend=`
+ vec3 trunkCentre=instanceMatrix[3].xyz+vec3(0.,4.,0.);
+ float viewRange=length(trunkCentre-foliageEye);
  float phase=dot(instanceMatrix[3].xz,vec2(.668,.0971));
- float edge=smoothstep(.05,.29,length(position.xz));
- float height=smoothstep(.12,.95,position.y);
- float wave=sin(1.48*clock+phase+position.x*6.+position.y);
- float breeze=sin(2.72*clock+phase+position.z*18.+position.x*9.);
- float root=smoothstep(-.012,.23,position.y);
- transformed.xz*=.975+.084*sin(phase*2.91)+.138*edge*sin(phase*.73+position.y*13.+position.z*5.);
- transformed.y+=edge*(.036*cos(phase*2.+position.x*14.)+.045*sin(phase+position.z*9.));
- transformed.x+=.086*height*sin(phase)+.011*height*wave+.003*edge*breeze;
- transformed.z+=.072*height*cos(phase*1.61)+.006*height*wave;
- transformed.xz+=root*vec2(.012*sin(phase+position.y*15.),.012*sin(phase*.84+position.y*11.));`;
-// Depth passes use the same wind phase and stem curvature as the visible
-// mesh. Only two materials are needed across all species and LODs.
+ float edge=smoothstep(.048,.326,length(transformed.xz));
+ float height=smoothstep(.12,.95,transformed.y);
+ float wind=1.-smoothstep(39.,156.,viewRange);
+ float wave=wind*sin(1.48*clock+phase+transformed.x*6.+transformed.y);
+ float breeze=wind*sin(2.72*clock+phase+transformed.z*18.+transformed.x*9.);
+ float root=smoothstep(-.012,.23,transformed.y);
+ vec3 rest=transformed;
+ transformed.xz*=.98+.079*sin(phase*2.91)+.111*edge*sin(phase*.73+rest.y*13.+rest.z*5.);
+ transformed.y+=edge*(.029*cos(phase*2.+rest.x*14.)+.03*sin(phase+rest.z*9.));
+ transformed.x+=.065*height*sin(phase)+.009*height*wave+.0022*edge*breeze;
+ transformed.z+=.059*height*cos(phase*1.61)+.005*height*wave;
+ transformed.xz+=root*vec2(.012*sin(phase+rest.y*15.),.012*sin(phase*.84+rest.y*11.));`;
+const shootGrowth=`
+ if(shoot.w>.5){
+  float stopAt=(shoot.w>2.5?foliageBands.z:shoot.w>1.5?foliageBands.y:foliageBands.x)-10.;
+  float d=length(instanceMatrix[3].xyz+vec3(0.,4.,0.)-foliageEye);
+  transformed=mix(transformed,shoot.xyz,smoothstep(.70*stopAt,stopAt,d));
+ }`;
+const leafSample=`
+ bool isCluster=vMapUv.x>1.5;
+ vec2 tc=vMapUv-vec2(isCluster?2.:0.,0.);
+ // Limit the mip footprint to one tile, even for a patch seen edge-on.
+ #if __VERSION__ >= 300
+  vec2 dx=dFdx(tc),dy=dFdy(tc);
+  dx*=min(1.,.074/max(length(dx),.00001));
+  dy*=min(1.,.074/max(length(dy),.00001));
+  vec4 leaf=isCluster?textureGrad(boughs,tc,dx,dy):textureGrad(map,tc,dx,dy);
+ #else
+  vec4 leaf=isCluster?texture2D(boughs,tc):texture2D(map,tc);
+ #endif
+ vec2 uvEdge=abs(fract(tc*2.)-.5);
+ float cut=isCluster?.40:.43;
+ float coverage=leaf.a*(1.-smoothstep(.468,.50,max(uvEdge.x,uvEdge.y)));
+ diffuseColor.a=coverage;`;
+function plantShader(s,leaves){
+ Object.assign(s.uniforms,{foliageEye,foliageBands,clock});
+ s.vertexShader=plantUniforms+'\n'+(leaves?'attribute vec4 shoot;\n':'')+
+  s.vertexShader.replace('#include <begin_vertex>',
+   '#include <begin_vertex>\n'+(leaves?shootGrowth:'')+treeBend);
+ if(leaves){
+  s.uniforms.boughs={value:tiles.boughs};
+  s.fragmentShader='uniform sampler2D boughs;\n'+s.fragmentShader.replace('#include <map_fragment>',leafSample)
+ }
+}
 const treeDepthMaterials=[];
 function treeDepth(leaves){
  const k=leaves?1:0;
  if(treeDepthMaterials[k])return treeDepthMaterials[k];
  const m=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,side:T.DoubleSide,
-  map:leaves?tiles.sprigs:null,alphaTest:leaves?.36:0});
+  map:leaves?tiles.sprigs:null,alphaTest:leaves?.43:0});
  m.onBeforeCompile=s=>{
-  s.uniforms.clock=clock;
-  s.vertexShader='uniform float clock;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n'+treeBend)
+  plantShader(s,leaves);
+  if(leaves)s.fragmentShader=s.fragmentShader.replace('#include <alphatest_fragment>','if(coverage<cut)discard;')
  };
  return treeDepthMaterials[k]=m
 }
+// The direct-light term already contains local shadow visibility. Add
+// transmission here so a backlit leaf in shade does not glow through wood.
+const canopyLight=T.ShaderChunk.lights_lambert_pars_fragment.replace(
+ 'vec3 irradiance = dotNL * directLight.color;',`
+ float back=max(0.,-dot(geometryNormal,directLight.direction));
+ float through=max(0.,-dot(geometryViewDir,directLight.direction));
+ vec3 transmitted=vec3(.95,1.,.63)*(.12+.44*through*through*through)*back;
+ vec3 irradiance=(vec3(.10+.90*dotNL)+transmitted)*directLight.color;`);
 function canopyPaint(kind){
- const m=new T.MeshLambertMaterial({map:tiles.sprigs,side:T.DoubleSide,alphaTest:.36});
- const hues=[0xaab6b2,0x759887,0xb4b697,0xffffff,0xffffff];
+ const m=new T.MeshLambertMaterial({map:tiles.sprigs,side:T.DoubleSide,alphaTest:.43,
+  alphaToCoverage:true,blending:T.NoBlending});
+ const sampled={value:false};
+ const hues=[0xb7bfad,0x85a39b,0xc3bf94,0xffffff,0xffffff];
  m.color.setHex(hues[kind]);
+ // Main MSAA targets can carry partial coverage without sorting the leaves.
+ // Each single-sample mirror still needs an opaque cutout and depth write.
+ m.onBeforeRender=r=>{sampled.value=(r.getRenderTarget()?.samples||0)>1};
  m.onBeforeCompile=s=>{
-  receiveCampusShadow(s);
-  Object.assign(s.uniforms,{clock,backLight:day10,sunPower:power10,species:{value:kind}});
-  s.vertexShader='uniform float clock;varying vec2 growing;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-   ${treeBend}
-   growing=vec2(height,edge);
-  `);
-  s.fragmentShader='varying vec2 growing;uniform vec3 backLight;uniform float sunPower,species;\n'+s.fragmentShader
+  receiveCampusShadow(s);plantShader(s,true);
+  Object.assign(s.uniforms,{sampled,species:{value:kind}});
+  s.vertexShader='varying vec2 growing;\n'+s.vertexShader.replace('#include <project_vertex>',
+   'growing=vec2(height,edge);\n#include <project_vertex>');
+  s.fragmentShader='varying vec2 growing;uniform bool sampled;uniform float species;\n'+s.fragmentShader
+   .replace('#include <lights_lambert_pars_fragment>',canopyLight)
    .replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\n normal*=faceDirection;')
    .replace('#include <alphatest_fragment>',`
-    // Restore brightness lost when a mip averages transparent texels.
-    float span=length(vViewPosition);
-    float threshold=mix(.46,.30,smoothstep(12.,137.,span));
-    float coverage=diffuseColor.a;
-    if(coverage<threshold)discard;
-    diffuseColor.rgb/=max(.48,coverage);
+    float width=clamp(.085+.52*fwidth(coverage),.125,.355);
+    diffuseColor.a=sampled?smoothstep(cut-width,cut+width,coverage):step(cut,coverage);
+    if(diffuseColor.a<.015)discard;
+    vec3 rgb=min(leaf.rgb/max(leaf.a,.02),vec3(1.));
+    diffuseColor.rgb*=rgb*rgb*(.73+.27*rgb);
     float value=dot(diffuseColor.rgb,vec3(.25,.65,.10));
     if(species>3.5)diffuseColor.rgb=value*vec3(1.72,.495,.66);
     else if(species>2.5)diffuseColor.rgb=value*vec3(1.54,.66,.21);
-    else diffuseColor.rgb=mix(diffuseColor.rgb,vec3(value),.14);
-    float openSky=.54*growing.x+.46*growing.y;
-    diffuseColor.rgb*=mix(vec3(.34,.44,.52),vec3(1.09,1.03,.96),openSky);
-    diffuseColor.rgb*=.84+.22*smoothstep(.35,.89,coverage);
+    else diffuseColor.rgb=mix(diffuseColor.rgb,vec3(value),.12);
+    float openSky=.61*growing.x+.39*growing.y;
+    diffuseColor.rgb*=mix(vec3(.39,.49,.56),vec3(1.28,1.22,1.10),openSky);
+    diffuseColor.rgb*=isCluster?1.04:1.12;
    `)
-   .replace('#include <opaque_fragment>',`
-    vec3 sight=normalize((vec4(-vViewPosition,0.)*viewMatrix).xyz);
-    float trans=pow(max(0.,dot(sight,backLight)),3.);
-    outgoingLight+=diffuseColor.rgb*vec3(.99,.81,.31)*sunPower*(.055+trans*.88)*openSky;
-    #include <opaque_fragment>`)
  };
  return m
 }

@@ -302,27 +302,26 @@ function livingCampus(){treeRange();localVisibility();
  if(rainVeil.visible)rainVeil.geometry.setDrawRange(0,[3100,7800,10400][quality]);
 }
 
-// Share repeated fan corners. Near crowns keep every triangle and its UV.
-// At distance, the same four corners carry the entire textured spray.
+// Level of detail only changes the index range. All coarser crowns point
+// at the same vertex, normal, UV and growth buffers as the complete tree.
 const woodLots=[],standGeometry=new Map();
-function standMesh7(src,step,pick,order,stride=1,scale=1){
+function standMesh7(src,step,pick,order){
  const g=new T.BufferGeometry(),index=[];
- const count=Math.ceil(src.attributes.position.count/(step*stride));
+ const count=src.attributes.position.count/step;
  for(const name in src.attributes){
   const a=src.attributes[name],size=a.itemSize,data=new Float32Array(count*pick.length*size);
   let n=0;
-  for(let i=0;i<a.count;i+=step*stride)for(const j of pick)for(let k=0;k<size;k++){
-   const v=a.array[(i+j)*size+k],center=a.array[(i+2)*size+k];
-   data[n++]=name==='position'&&scale!==1?center+(v-center)*scale:v
-  }
+  for(let i=0;i<a.count;i+=step)for(const j of pick)for(let k=0;k<size;k++)
+   data[n++]=a.array[(i+j)*size+k];
   g.setAttribute(name,new T.BufferAttribute(data,size))
  }
  for(let i=0;i<count;i++)for(const j of order)index.push(i*pick.length+j);
  g.setIndex(index);g.computeBoundingSphere();return g
 }
-function crownFans7(src,stride=1,scale=1){
- return stride===1?standMesh7(src,12,[0,1,4,7,2],[0,1,4,1,2,4,2,3,4,3,0,4]):
-  standMesh7(src,12,[0,1,4,7],[0,1,2,0,2,3],stride,scale)
+function crownFans7(src){
+ const g=standMesh7(src,12,[0,1,4,7,2],[0,1,4,1,2,4,2,3,4,3,0,4]);
+ if(!g.attributes.shoot)g.setAttribute('shoot',new T.BufferAttribute(new Float32Array(g.attributes.position.count*4),4));
+ return g
 }
 function registerStand(leaf,bark,kind){
  if(!standGeometry.has(kind)){
@@ -333,9 +332,19 @@ function registerStand(leaf,bark,kind){
   const hollow=new T.BufferGeometry(),stems=[];
   for(const [x,z] of [[.017,0],[0,.017]])stems.push(-x,-.065,-z,x,-.065,z,0,kind===1?.94:.79,0);
   hollow.setAttribute('position',new T.Float32BufferAttribute(stems,3));hollow.computeVertexNormals();
-  const limbs=src=>standMesh7(src,6,[0,1,2,5],[0,1,2,2,1,3]);
-  const pole=limbs(trunk);
-  standGeometry.set(kind,[[crownFans7(src),limbs(b)],[crownFans7(src,3,1.36),pole],[crownFans7(src,9,1.89),hollow],[crownFans7(src,17,2.27),hollow]])
+  const pole=standMesh7(trunk,6,[0,1,2,5],[0,1,2,2,1,3]);
+  shareSurfaceVertices(b);
+  const full=crownFans7(src);
+  const levels=src.userData.ends.map((count,i)=>{
+   const g=i?new T.BufferGeometry():full;
+   if(i){
+    for(const name in full.attributes)g.setAttribute(name,full.attributes[name]);
+    g.setIndex(full.index);g.boundingSphere=full.boundingSphere
+   }
+   g.setDrawRange(0,count);
+   return [g,[b,pole,hollow,hollow][i]]
+  });
+  standGeometry.set(kind,levels)
  }
  // Batch by species and detail, rather than by an entire neighbourhood.
  // Each tree occupies one slot. A level change swaps at most two instances.
@@ -357,9 +366,9 @@ function registerStand(leaf,bark,kind){
  stands7.push({leaf,bark,tiers,levels:new Uint8Array(n).fill(4),slots:new Uint32Array(n)})
 }
 const stands7=[],standPoint7=new V(1e6,1e6,1e6);
-const standBands7=[[22,99,260],[59,281,694],[90,423,1012]];
+const standBands7=[[30,123,302],[62,281,694],[90,423,1012]];
 const standForward7=new V(),standAxis7=new V();
-let standQuality7=-1,standHalf7=0;
+let standQuality7=-1,standHalf7=0,standTrim7=false;
 function changeTree7(src,lot,slot,id){
  const a=lot.leaf,orig=src.leaf;
  lot.order[slot]=id;src.slots[id]=slot;
@@ -371,8 +380,11 @@ function changeTree7(src,lot,slot,id){
  lot.min=Math.min(slot,lot.min);lot.max=Math.max(slot+1,lot.max)
 }
 function treeRange(bake=false){
- const p=camera.position,changed=standQuality7!==quality;
- const trim=!bake&&quality===0;
+ const capture=studioOpen||shotInProgress||frozen;
+ const level=capture?2:quality,p=camera.position;
+ const trim=!bake&&level===0,changed=standQuality7!==level||trim!==standTrim7;
+ const bands=standBands7[level];
+ foliageEye.value.copy(p);foliageBands.value.fromArray(bands);
  // Keep all nearby blockers, including trees outside the main view that
  // may appear in a mirror. Farther out, include a margin for fast pans.
  const half=trim?Math.atan(Math.hypot(1,camera.aspect)*Math.tan(camera.fov*Math.PI/360)):0;
@@ -381,8 +393,8 @@ function treeRange(bake=false){
     Math.abs(standHalf7-half)<.04&&standAxis7.dot(standForward7)>.993))return;
  const cutoff=Math.cos(half+.258);
  standAxis7.copy(standForward7);standHalf7=half;
- standQuality7=bake?-1:quality;standPoint7.copy(p);
- const bands=standBands7[quality],a=bands[0]**2,b=bands[1]**2,c=bands[2]**2;
+ standQuality7=bake?-1:level;standTrim7=trim;standPoint7.copy(p);
+ const a=bands[0]**2,b=bands[1]**2,c=bands[2]**2;
  for(const src of stands7){
   const {leaf,levels,tiers,slots}=src,matrices=leaf.instanceMatrix.array;
   for(const lot of tiers)lot.distance=Infinity;
@@ -594,7 +606,7 @@ function refreshCoachwork(busy=false){
 // The reflections use sub-resolution buffers. Exclude grass blades and
 // twig clusters below a pixel, and keep a coarser version of each tree.
 const hiddenInReflection=[],simplifiedStands=[];
-function secondaryPass(cube){
+function secondaryPass(cube,shore=false){
  if(!cube)mirrorWork=true;
  const skip=o=>{if(o?.visible){o.visible=false;hiddenInReflection.push(o)}};
  if(meadow7)skip(meadow7);
@@ -603,8 +615,11 @@ function secondaryPass(cube){
  for(const lot of woodLots){
   const far=cube?305:quality===0?380:quality===1?565:815;
   if(lot.distance>far){skip(lot.leaf);skip(lot.bark);continue}
-  const exact=quality===2&&(shotInProgress||studioOpen||frozen);
-  const tier=cube||quality===0?(lot.distance>95?3:1):(lot.distance>236?3:lot.distance>66?2:exact?0:1);
+  // Use fixed levels per batch in planar reflections. Crossing a distance
+  // threshold with one tree must never change an entire reflected bank.
+  const exact=shotInProgress||studioOpen||frozen;
+  const tier=shore?(exact?0:quality===0?2:1):
+   cube||quality===0?(lot.lod>1?3:1):lot.lod>=2?3:lot.lod===1?2:exact?0:1;
   if(quality<2&&lot.distance>285)skip(lot.bark);
   if(tier<=lot.lod)continue;
   const p=standGeometry.get(lot.kind)[tier];simplifiedStands.push(lot);

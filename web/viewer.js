@@ -249,9 +249,9 @@ async function loadImages(){
    const anisotropy=['road','concrete','pavers','bricks'].includes(k)?16:8;
    tex.anisotropy=Math.min(renderer.capabilities.getMaxAnisotropy(),compactGPU?2:anisotropy)
   }else tex.wrapT=T.ClampToEdgeWrapping;
-  if(k==='sprigs'){tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=compactGPU?2:4}
   tiles[k]=tex
- }))
+ }));
+ prepareLeafMaps()
 }
 /* import atmosphere */
 /* import film */
@@ -410,7 +410,7 @@ function drawMirror(target,cam,material,marginX,marginY,limits){
  try{
   rainVeil.visible=false;if(material)material.visible=false;renderer.shadowMap.autoUpdate=false;
   pointSize.value=oldSize*dy/h;
-  secondaryPass(false);sky.position.copy(cam.position);
+  secondaryPass(false,cam===waterView);sky.position.copy(cam.position);
   renderer.setRenderTarget(target);renderer.render(scene,cam)
  }finally{
   primaryPass();pointSize.value=oldSize;rainVeil.visible=rain;if(material)material.visible=visible;
@@ -809,13 +809,15 @@ function material(k){
   }
   let wind=k.startsWith('wi10')&&k!=='wi10wood'?`
     float b10=wp.y*0.68+wp.x*.29+wp.z*.32;
-    transformed.xz+=vec2(.043,.026)*sin(b10+clock*1.23)+.013*cos(wp.y*3.17+clock*2.8);` : ['flag','flag2','star'].includes(k)?`
+    float sway=1.-smoothstep(42.,157.,distance(wp,foliageEye));
+    transformed.xz+=sway*(vec2(.043,.026)*sin(b10+clock*1.23)+.013*cos(wp.y*3.17+clock*2.8));` : ['flag','flag2','star'].includes(k)?`
     float u=max(0.,-dot(position.xz-vec2(384.5,-627.6),vec2(.99169,-.12864))-${k==='flag2'?'2.5':'0.'});
     transformed.z+=u*.11*sin(clock*4.8-u*2.5+position.y*.17);
     transformed.y+=u*.038*cos(clock*4.8-u*1.72);`:k==='foam'?`
     transformed.y+=max(0.,position.y-9.69)*.1*sin(clock*2.5+position.x*.9-position.z*.47);`:'';
 
-  s.vertexShader='uniform float clock;varying vec3 wp;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n wp = position;'+wind);
+  s.uniforms.foliageEye=foliageEye;
+  s.vertexShader='uniform vec3 foliageEye;uniform float clock;varying vec3 wp;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n wp = position;'+wind);
   s.fragmentShader='uniform sampler2D crown11;\n'+(relief?'uniform sampler2D fineNormal;':'')+(land?'uniform sampler2D lawnDetail;':'')+(glass?skyGLSL:'')+(surface?'uniform sampler2D tileMap,soilMap,baseHeight;':'')+'uniform float clock;uniform sampler2D pattern;varying vec3 wp;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
   vec2 uvp=wp.xz+wp.y*vec2(.31,.87);
   ${(!land&&!glass&&k!=='lake')?`
@@ -1142,7 +1144,7 @@ function standDetail7(k,rows,m,wm){
  }
  for(let i=0;i<6;i++){
   const a=i*1.047+rand()*.5,root=.029+.019*rand();
-  tapered(new V(0,.028+rand()*.011,0),new V(root*Math.cos(a),.001,root*Math.sin(a)),.012,.003,6)
+  tapered(new V(0,.018+rand()*.007,0),new V(.86*root*Math.cos(a),-.004,.86*root*Math.sin(a)),.009,.0018,6)
  }
  const leaves=new T.BufferGeometry(),limbs=new T.BufferGeometry();
  leaves.setAttribute('position',new T.Float32BufferAttribute(a,3));
@@ -1156,6 +1158,7 @@ function standDetail7(k,rows,m,wm){
   obj.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(obj)
  }
  branches.instanceMatrix=twigs.instanceMatrix;
+ branches.instanceColor=new T.InstancedBufferAttribute(new Float32Array(220*3),3).setUsage(T.DynamicDrawUsage);
  const cells=new Map();
  for(const q of rows){
   const key=Math.floor(q.x/54)*256+Math.floor(q.z/54);
@@ -1327,11 +1330,12 @@ function updateNature7(){
   const n=Math.min(limit,near.length);
   twigs.visible=branches.visible=n>0;twigs.count=branches.count=n;
   for(let j=0;j<n;j++){
-   const {source,i}=near[j];
+   const {source,stem,i}=near[j];
    source.getMatrixAt(i,branchMat7);source.getColorAt(i,branchTint7);
-   twigs.setMatrixAt(j,branchMat7);twigs.setColorAt(j,branchTint7.multiplyScalar(.86))
+   twigs.setMatrixAt(j,branchMat7);twigs.setColorAt(j,branchTint7.multiplyScalar(.86));
+   stem.getColorAt(i,branchTint7);branches.setColorAt(j,branchTint7)
   }
-  if(n)for(const a of [twigs.instanceMatrix,twigs.instanceColor]){
+  if(n)for(const a of [twigs.instanceMatrix,twigs.instanceColor,branches.instanceColor]){
    a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true
   }
  }
@@ -1371,7 +1375,7 @@ function grove(){
     const w=.77+width*.41;
     tmp.rotation.y=r;tmp.position.set(x,y-.075,z);tmp.scale.set(h*w*(.93+.16*Math.sin(x*.131+z*.1)),h*(.973+.032*Math.cos(x)),h*(.814+depth*.356));tmp.updateMatrix();
     a.setMatrixAt(i,tmp.matrix);wood.setMatrixAt(i,tmp.matrix);
-    if(h>4.5&&x> -565&&x<940&&z> -1170&&z<551)near7.push({x,y,z,source:a,i,dist:0});
+    if(h>4.5&&x> -565&&x<940&&z> -1170&&z<551)near7.push({x,y,z,source:a,stem:wood,i,dist:0});
     const b=.566+brightness*.452,t=tint-.448+.186*Math.cos(x*.16+z*.21);
     const grove12=.5+.5*Math.sin(x*.081+.57*Math.sin(z*.19)+z*.047);
     a.setColorAt(i,color.setRGB(b*(.91+t*.396+grove12*.18),b*(.89+.087*grove12),b*(1.068-t*.275)));
