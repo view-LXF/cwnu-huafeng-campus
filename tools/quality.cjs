@@ -54,6 +54,35 @@ async function check(browser,backend){
    assert.equal(text.includes('基础光照'),!hdr&&level!==0);
    assert.equal(text.includes('环境光遮蔽'),hdr)
   }
+  // Simulate the compact controller on a real 1080p canvas. Do not
+  // change GL capabilities. The WebGL 1 path cannot reconstruct.
+  await page.setViewportSize({width:1920,height:1080});
+  const stages=await page.evaluate(()=>{
+   const saved=compactGPU;
+   try{
+    compactGPU=true;frozen=false;showStats=true;setQuality(0);setAutoResolution(true);
+    let time=0;
+    function run(ms,n){
+     for(let i=0;i<n;i++)paceFrame(time+=ms);
+     statStart=performance.now()-1000;updateHUD();
+     return [renderWidth,renderHeight,renderer.domElement.width,renderer.domElement.height,
+      $('fps').textContent.includes('临时降档')]
+    }
+    const regular=run(25,240),slow=run(45,150),recovered=run(16,600);
+    setAutoResolution(false);const fixed=run(45,130);
+    setQuality(1);setAutoResolution(true);const balanced=run(45,180);
+    if(renderer.getContext().getError())throw Error('Frame controller GL error');
+    return {regular,slow,recovered,fixed,balanced}
+   }finally{frozen=true;compactGPU=saved}
+  });
+  console.log('PRESSURE',backend,JSON.stringify(stages));
+  const native=backend!=='webgl1';
+  const regular=[1440,810,...(native?[1920,1080]:[1440,810]),false];
+  assert.deepEqual(stages.regular,regular);
+  assert.deepEqual(stages.slow,native?[1280,720,1920,1080,true]:regular);
+  assert.deepEqual(stages.recovered,regular);
+  assert.deepEqual(stages.fixed,[1920,1080,1920,1080,false]);
+  assert.deepEqual(stages.balanced,[1600,900,...(native?[1920,1080]:[1600,900]),false]);
   assert.deepEqual(errors,[])
  }catch(e){console.error(backend,errors.slice(0,3));throw e}
  finally{await page.close()}

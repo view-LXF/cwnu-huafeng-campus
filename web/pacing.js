@@ -32,12 +32,13 @@ function createRenderPace(){
  const steps=[1,.85,.72,.60,.50];
  let level=0,last=-1,warm=0,elapsed=0,count=0,worst=0,slow=0,clear=0,dragHold=0;
  let recover=0,learn=0,gap=false;
+ let relief=false,heavy=0,stable=0,retried=false;
  function empty(){elapsed=count=worst=0}
  function pause(ms=650){
-  last=-1;warm=ms;slow=clear=dragHold=0;gap=false;empty()
+  last=-1;warm=ms;slow=clear=dragHold=heavy=stable=0;gap=false;empty()
  }
- function reset(){level=compactGPU&&quality===0?2:0;recover=learn=0;pause(1050)}
- function scene(){recover=learn=0;pause(380)}
+ function reset(){level=compactGPU&&quality===0?2:0;relief=retried=false;recover=learn=0;pause(1050)}
+ function scene(){retried=false;recover=learn=0;pause(380)}
  function tick(t,dragging=false){
   const dt=t-last,start=last<0;last=t;
   if(start||dt<=0)return false;
@@ -57,6 +58,22 @@ function createRenderPace(){
    level=Math.min(steps.length-1,level+(cost>=36?2:1));
    recover=Infinity;learn=3;pause(410);return true
   }
+  // Compact adapters can still miss 30 Hz at the normal floor. Require
+  // three full windows at the lowest step. Keep this path reachable even
+  // if an overloaded device never completes the normal learning period.
+  if(compactGPU&&quality===0&&level===steps.length-1){
+   if(relief){
+    // A 60 Hz cap at 720p may immediately fall back to 30 Hz at 810p.
+    // After one failed promotion, wait for a new scene or real headroom.
+    stable=!dragHold&&cost<=(retried?12.75:20)?stable+span:0;
+    if(stable>=6000){
+     relief=false;retried=true;recover=learn=0;pause(450)
+    }
+    return false
+   }
+   heavy=cost>=32?heavy+1:0;
+   if(heavy>=3){relief=true;pause(410);return false}
+  }
   // A steady 60 Hz cap is not evidence of spare GPU capacity. Learn the new cadence once.
   // Reopen promotion after a scene change or a genuine improvement, never while dragging.
   if(learn){if(!slow){learn--;recover=Math.min(recover,cost*.83)}return false}
@@ -66,12 +83,12 @@ function createRenderPace(){
   const faster=!recover||cost<recover;
   clear=level&&!dragHold&&cost<16.96&&(faster||cost<10)?clear+span:0;
   if(clear>=(!faster?10000:cost<12.75?6000:11200)){
-   level--;recover=0;pause(450);return true
+   level--;recover=0;retried=false;pause(450);return true
   }
   return false
  }
  reset();
- return {tick,pause,reset,scene,get scale(){return steps[level]}}
+ return {tick,pause,reset,scene,get scale(){return steps[level]},get relief(){return relief}}
 }
 const renderPace=createRenderPace(),paceDialogs=document.querySelectorAll('dialog');
 let fullWidth=0,fullHeight=0,sizedFX=null,resizeAt=0,paceMode,paceShot,paceMood,pacePlay;
@@ -114,9 +131,10 @@ function resizeView(){
  const short=Math.min(w,h),native=short*devicePixelRatio;
  // Bound the pixel short edge on 1080p and larger screens. Retain a
  // downshift on smaller panels rather than pinning them at native size.
- const target=Math.min([810,900,1080][quality],native*[.75,5/6,1][quality]);
+ const relief=renderPace.relief&&stability&&quality===0;
+ const target=Math.min([relief?720:810,900,1080][quality],native*[.75,5/6,1][quality]);
  const minimum=Math.max(quality===2?900:720,target)/short*(1+Number.EPSILON);
- const live=Math.min(ratio,Math.max(minimum,ratio*Math.max([.64,.8,.82][quality],renderPace.scale)));
+ const live=Math.min(ratio,Math.max(minimum,ratio*Math.max([relief?.60:.64,.8,.82][quality],renderPace.scale)));
  setFrameSize(w,h,studioOpen||frozen||!autoResolution?ratio:live)
 }
 function deferViewResize(){resizeAt=performance.now()+160}
@@ -132,5 +150,6 @@ function paceFrame(t){
   if(paceMode!==undefined)renderPace.scene();
   paceMode=mode;paceShot=idx;paceMood=tod;pacePlay=playing
  }
- if(renderPace.tick(t,!!drag))resizeView()
+ const before=renderPace.relief;
+ if(renderPace.tick(t,!!drag)||before!==renderPace.relief)resizeView()
 }
