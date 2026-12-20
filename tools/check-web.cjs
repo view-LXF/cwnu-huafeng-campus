@@ -14,7 +14,9 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   await page.context().setOffline(true);page.on('request',r=>{if(r.url().startsWith('http'))requests.push(r.url())});
   page.setDefaultTimeout(120000);
   const t0=Date.now();
-  await page.goto(pathToFileURL(path.resolve(src)).href,{waitUntil:'domcontentloaded'});
+  // The wet mirror and lens tests below exercise the balanced render path
+  // even when a software or integrated adapter defaults to economy mode.
+  await page.goto(pathToFileURL(path.resolve(src)).href+'?quality=1',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.ready||document.querySelector('#progress')?.textContent.includes('Chrome'));
   ok(await page.evaluate(()=>window.ready),'offline load '+(Date.now()-t0)+' ms');
   const evaluate=f=>page.evaluate(f),shot=async name=>{await evaluate(()=>frame(.016));await page.screenshot({path:'tests/'+tag+'_'+name+'.png'})};
@@ -27,6 +29,23 @@ const {openViewer}=require('./browser.cjs'),fs=require('fs'),{pathToFileURL}=req
   ok(await evaluate(()=>$('places').open&&$('query').value===''&&scenes.length===13&&$('results').querySelectorAll('img').length===scenes.length&&Array.from($('results').querySelectorAll('img')).every(o=>o.naturalWidth===576&&o.naturalHeight===324)),'keyboard search and thirteen embedded thumbnails');
   await page.locator('#query').fill('朝阳楼远眺');await page.locator('#query').press('Enter');
   ok(await evaluate(()=>activeScene===12&&isSceneActive()&&$('title').textContent==='朝阳楼远眺'&&camera.fov>=20),'distant facade bookmark');
+  for(const id of ['walk','drive']){
+   await evaluate(()=>pickScene(12));
+   await page.keyboard.press('f');
+   await page.locator('#query').fill('道路 001');await page.locator('#query').press('Enter');
+   await click('#'+id);
+   const road=await evaluate(()=>({name:D.roads[0][2]||'未标名道路',title:$('title').textContent,
+    preset:activeScene,street:feature?.street6,mode}));
+   ok(road.preset===-1&&road.street===0&&road.mode===id&&road.name===road.title,'road title after '+id);
+   if(id==='drive'){
+    const file=page.waitForEvent('download');await click('#pic');const png=await file;
+    ok(png.suggestedFilename().startsWith(road.name+' · '),'PNG uses the selected road');
+    await png.delete()
+   }
+  }
+  await evaluate(()=>pickScene(12));await click('#film');
+  ok(await evaluate(()=>playing&&activeScene===-1&&idx===0&&$('title').textContent===shots[0][0]),'tour title on the first shot');
+  await click('#film');await evaluate(()=>pickScene(12));
   await page.keyboard.press('f');
   await page.locator('#query').fill('通贤桥');await page.locator('#query').press('Enter');ok(await evaluate(()=>idx===12&&!$('places').open),'location search');
   await click('#drive');await shot('bridge');

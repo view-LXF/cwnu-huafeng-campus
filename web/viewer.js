@@ -2312,8 +2312,12 @@ function setMode(m){
  if(m==='drive'){driveZoom=cameraLift=0;resetChase()}
  updateMode()
 }
-function tour(t){activeScene=-1;if(trail){followRoute(t);return}
- let v=t/6.0,i=Math.floor(v)%path.length,s=v%1,[n,p,q,a,b,f]=path[i];if(n!==idx||feature){feature=null;info(n)};
+function tour(t){
+ const fromPreset=activeScene>=0;
+ activeScene=-1;
+ if(trail){followRoute(t);return}
+ let v=t/6.0,i=Math.floor(v)%path.length,s=v%1,[n,p,q,a,b,f]=path[i];
+ if(fromPreset||n!==idx||feature){feature=null;info(n)}
  // Keep cuts between distant sites. Ease only the ends of each six-second
  // shot and fade the canvas, leaving the controls and PNG exports unaffected.
  const edge=Math.min(s,1-s),ramp=.067,u=Math.min(1,edge/ramp);
@@ -2685,6 +2689,7 @@ function inspectStreet6(i){
  }
  const [u,v]=along(.48),[a,b]=along(.52);
  const yaw6=Math.atan2(u-a,v-b);
+ activeScene=-1;stability?.reset();
  stop();mode='fly';idx=label.includes('地下通道')?30:label==='西华路四段'?28:10;
  const height=level(x,z,idx===30?'tunnel':idx===28?'road':label.endsWith('桥')?'deck':'auto');
  const dist6=clamp(len*.38,57,240);
@@ -2860,7 +2865,12 @@ function setup(){
  $('back').onclick=()=>guide?startJourney(guide.k):isSceneActive()?pickScene(activeScene):trail?beginRoute(trail.id):feature?.street6!==undefined?inspectStreet6(feature.street6):feature?focusFeature(+$('dest').value.slice(1)):jump(idx);$('time').onclick=()=>light((tod+1)%moods.length);
  $('help').onclick=()=>{releaseInput();$('about').showModal()};
  $('pic').onclick=()=>{render();let a=document.createElement('a');a.download=$('title').textContent+'.png';a.href=canvas.toDataURL();a.click()};
- $('film').onclick=()=>{releaseInput();if(trail){stop();return}playing=!playing;mode='fly';filmTime=0;updateMode()};
+ $('film').onclick=()=>{
+  releaseInput();if(trail){stop();return}
+  playing=!playing;mode='fly';filmTime=0;
+  if(playing)tour(0);
+  updateMode()
+ };
  for(let m of ['fly','walk','drive'])$(m).onclick=()=>{releaseInput();setMode(m)};
  canvas.onpointerdown=e=>{if(drag||e.button!==0)return;if(playing)stop();drag=e;canvas.setPointerCapture(e.pointerId)};
  canvas.onpointermove=e=>{
