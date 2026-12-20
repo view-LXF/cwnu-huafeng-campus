@@ -175,7 +175,9 @@ async function replay(preset){
 // A neutral two-tone object at 100 m can stay within the local colour
 // range of stripes at 200 m. Isolate both planes in a separate layer.
 // Compare the first four frames to a run that never contained the object,
-// including the signed residual on the bright and dark halves.
+// including the signed residual on the bright and dark halves. At rest
+// also invert the paint on a car silhouette. Once it leaves, a difference
+// between those two sequences can only be due to the hidden foreground.
 function checkOcclusionLayers(){
  frozen=false;setQuality(0);setAutoResolution(true);jump(5);tour(33);
  resizeView();clock.value=4.1;frame(0);
@@ -188,11 +190,14 @@ function checkOcclusionLayers(){
  camera.layers.set(30);
  function sheet(z,card){
   const w=pitchPerPixel*z*W,h=pitchPerPixel*z*H;
-  const pattern=card?'mix(.12,.61,step(.5,t.y))':
+  const pattern=card?'mix(.12,.61,step(.5,invert?1.-t.y:t.y))':
    'mix(.018,.865,step(.5,fract(t.x*2880./(3.+2.*clamp(floor(t.y*22.-9.),0.,4.)))))';
+  const mask=card?'if(bounded&&t.y>.58&&abs(t.x-.5)>.40-.43*(t.y-.58))discard;':'';
   const m=new T.ShaderMaterial({
+   uniforms:{bounded:{value:false},invert:{value:false}},
    vertexShader:'varying vec2 t;void main(){t=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-   fragmentShader:'varying vec2 t;void main(){float q='+pattern+';gl_FragColor=vec4(vec3(q),1.);}'
+   fragmentShader:'varying vec2 t;uniform bool invert,bounded;void main(){'+mask+
+    'float q='+pattern+';gl_FragColor=vec4(vec3(q),1.);}'
   });
   const mesh=new T.Mesh(new T.PlaneGeometry(2*w,2*h),m);
   mesh.position.set(0,0,-z).applyMatrix4(basis);mesh.quaternion.copy(base);mesh.layers.set(30);
@@ -206,28 +211,46 @@ function checkOcclusionLayers(){
   if(g.getError()||g.isContextLost())throw Error('GL during occluder test');
   return ctx.getImageData(0,0,272,126).data
  }
- function sequence(pan,block){
+ function sequence(pan,block,invert=false){
   stability.reset();
   car.visible=block;
-  for(let i=0;i<5;i++)render(0);
+  car.scale.set(pan?1:.06,pan?1:.035,1);
+  car.material.uniforms.bounded.value=!pan;
+  car.material.uniforms.invert.value=invert;
+  let before;
+  for(let i=0;i<5;i++)before=render(0);
   car.visible=false;
-  return [1,2,3,4].map(i=>render(i*pan))
+  // At 720p -> 810p the 16-sample still pass locks on frame 18.
+  const frames=[];
+  for(let i=1;i<=(pan?4:19);i++){
+   const data=render(i*pan);
+   if(i<=4||i===13||i===19)frames.push({i,data})
+  }
+  return {before,frames}
  }
  try{
   const output={};
-  for(const pan of [.31,13.4,56]){
+  for(const pan of [0,.31,13.4,56]){
    const clean=sequence(pan,false),test=sequence(pan,true);
-   output[pan]=test.map((a,n)=>{
-    let diff=0,strong=0,hi=0,lo=255,gain=0;
+   const other=pan?null:sequence(pan,true,true);
+   if(other){
+    let paint=0;
+    for(let i=0;i<test.before.length;i+=4)paint+=Math.abs(test.before[i]-other.before[i])>48;
+    if(paint<6000||paint>10500)throw Error('Missing or unbounded stationary occluder')
+   }
+   output[pan]=test.frames.map(({i:frame,data:a},n)=>{
+    let diff=0,strong=0,hi=0,lo=255,gain=0,pair=0;
     for(let i=0;i<a.length;i+=4){
-     const v=clean[n][i];hi=Math.max(hi,v);lo=Math.min(lo,v);
+     const v=clean.frames[n].data[i];hi=Math.max(hi,v);lo=Math.min(lo,v);
+     if(other)pair+=Math.abs(a[i]-other.frames[n].data[i]);
      const x=a[i]-v;
      diff+=Math.abs(x);strong+=Math.abs(x)>32;
      gain+=x*(i<a.length/2?-1:1)
     }
     if(hi-lo<64)throw Error('Missing striped background');
     const N=a.length/4;
-    return {mean:+(diff/N).toFixed(2),large:+(strong/N*100).toFixed(2),bias:+(gain/N).toFixed(2)}
+    return {frame,mean:+(diff/N).toFixed(2),large:+(strong/N*100).toFixed(2),bias:+(gain/N).toFixed(2),
+     paint:other?+(pair/N).toFixed(3):undefined}
    })
   }
   return output
@@ -256,6 +279,8 @@ async function run(){
    await p.setViewportSize({width:1440,height:810});
    const layers=await p.evaluate(checkOcclusionLayers);
    console.log('LAYERS '+JSON.stringify(layers));
+   assert.deepEqual(layers[0].map(f=>f.frame),[1,2,3,4,13,19]);
+   for(const f of layers[0])assert(f.paint<1&&Math.abs(f.bias)<2,'Parked camera retained a departing car');
    for(const pan of Object.values(layers))for(const frame of pan){
     assert(frame.mean<50&&Math.abs(frame.bias)<12,'Distant surface remained after uncovering')
    }

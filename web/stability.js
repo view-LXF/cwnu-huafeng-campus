@@ -200,6 +200,20 @@ function createStability(film){
      // sample. Reject a colour cast outside the entire local neighbourhood.
      float colour=max(diff.r,max(diff.g,diff.b))-min(diff.r,min(diff.g,diff.b));
      invalid=max(invalid,smoothstep(.064,.158,colour));
+     // Two neutral surfaces can share a colour range. A departing
+     // object leaves support along both axes in the previous depth
+     // image and exposes a deeper neighbourhood in the current one.
+     // Test only candidates so a static window or leaf can keep its mean.
+     if(expected-stored.a>.032&&stored.a<.68){
+      vec2 dx=vec2(raster.x,0.),dy=vec2(0.,raster.y);
+      float x=min(abs(texture2D(prior,coord-dx).a-stored.a),abs(texture2D(prior,coord+dx).a-stored.a));
+      float y=min(abs(texture2D(prior,coord-dy).a-stored.a),abs(texture2D(prior,coord+dy).a-stored.a));
+      float nearest=min(min(texture2D(dep,uv-dx).r,texture2D(dep,uv+dx).r),
+                        min(texture2D(dep,uv-dy).r,texture2D(dep,uv+dy).r));
+      float revealed=min(expected,code(viewDistance(nearest)))-stored.a;
+      float solid=1.-smoothstep(.006,.026,max(x,y));
+      invalid=max(invalid,solid*smoothstep(.032,.063,revealed)*(1.-smoothstep(.56,.68,stored.a)));
+     }
      keep*=1.-invalid;
      if(up&&invalid>.0)c=mix(c,fetchView(coord-shift*raster),invalid);
     }else if(up){
