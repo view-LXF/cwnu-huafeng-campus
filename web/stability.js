@@ -55,7 +55,10 @@ function createStability(film){
   // A Catmull-Rom reconstruction avoids repeatedly blurring the history
   // under slow subpixel pans. Discard the small negative corner lobes.
   vec4 reproject(vec2 q){
-   ${desktop?`
+   vec4 result=vec4(0.);
+   if(state.w>0.)result=texture2D(prior,coord);
+   else if(!up&&${desktop?'false':'true'})result=texture2D(prior,q);
+   else{
     vec2 p=q/px-.5,base=floor(p),f=p-base;
     vec2 b=.5*f*(1.-f);
     vec2 a=-b*(1.-f),d=-b*f;
@@ -67,8 +70,9 @@ function createStability(film){
     vec2 neg=(base-.5)*px,pos=(base+2.5)*px;
     sum+=(texture2D(prior,vec2(neg.x,uv.y)).rgb*a.x+texture2D(prior,vec2(pos.x,uv.y)).rgb*d.x)*mc.y;
     sum+=(texture2D(prior,vec2(uv.x,neg.y)).rgb*a.y+texture2D(prior,vec2(uv.x,pos.y)).rgb*d.y)*mc.x;
-    return vec4(sum/(1.-b.x*b.y),t.a);`:`
-    return texture2D(prior,q);`}
+    result=vec4(sum/(1.-b.x*b.y),t.a);
+   }
+   return result;
   }
   float code(float z){return clamp(.076*log2(1.+z),0.,1.);}
   // Distance from an output pixel to the nearest sample in the coarse
@@ -76,7 +80,7 @@ function createStability(film){
   // across successive subpixel phases.
   float kernel(vec2 offset){
    vec2 d=fract(offset)-.5;
-   float k=max(0.,1.-2.8*dot(d,d));
+   float k=max(0.,1.-2.4*dot(d,d));
    return k*k+.012;
   }
   void main(){
@@ -104,7 +108,7 @@ function createStability(film){
     float travel=smoothstep(.65,15.,v);
     // Bound the previous colour by the new local neighbourhood. New surfaces
     // and the close chase camera respond faster than a stable distant facade.
-    float expand=${desktop?'.012+.045*range':'.042+.15*range'};
+    float expand=up?(.09+.18*range)*(1.-.92*max(travel,nearField)):${desktop?'.012+.045*range':'.042+.15*range'};
     vec3 oldColor=clamp(stored.rgb,lo-expand,hi+expand);
     float moving=travel*(.12+.26*nearField)+nearField*.17;
     float reject=${desktop?
@@ -118,15 +122,15 @@ function createStability(film){
      if(up){
       // A fixed camera doesn't need motion depth during reconstruction.
       // Borrow alpha as a weight sum, restoring depth on the last sample.
-      float before=state.w<1.5?kernel(coord/raster)*.36:stored.a*9.25;
+      float before=state.w<1.5?1.:stored.a*9.25;
       float weight=kernel(p),total=before+weight;
       keep=before/total;
-      oldColor=clamp(stored.rgb,lo-.11,hi+.11);
-      if(state.w<7.5)metadata=total/9.25;
+      oldColor=stored.rgb;
+      if(state.w<15.5)metadata=total/9.25;
      }else keep=state.z*(1.-.55*disocclusion*smoothstep(.24,.65,change));
     }else if(up){
      float confidence=kernel(p);
-     keep=mix(keep,min(.974,keep+.15),1.-confidence);
+     keep=mix(keep,min(.974,keep+.092),1.-confidence);
      keep*=1.-.65*travel*disocclusion;
      c=mix(fetchView(coord-shift*raster),c,(.61+.39*confidence)*(1.-.82*travel));
     }
@@ -174,7 +178,10 @@ function createStability(film){
    #include <colorspace_fragment>
   }
  `);
- const samples=[[1,-3],[-1,3],[5,1],[-5,5],[-3,-5],[3,7],[-7,-1],[7,-7]];
+ // The first eight samples cover all eight strata on both axes. A second
+ // rotated set fills gaps only when reconstructing a larger display grid.
+ const samples=[[1,-3],[-1,3],[5,1],[-5,-1],[-3,-7],[3,7],[-7,5],[7,-5],
+  [3,-1],[-3,1],[1,5],[-1,-5],[7,3],[-7,-3],[5,-7],[-5,7]];
  const eye=new V(),angle=new T.Quaternion(),lastOptics=new V();
  let valid=false,still=0,phase=0,weather=-1,lastMode='',lastFov=0,photo=false;
  function draw(material,target){
@@ -182,7 +189,10 @@ function createStability(film){
  }
  function resize(w,h,dw,dh){
   if(w===current.width&&h===current.height&&dw===history.width&&dh===history.height)return;
-  valid=false;
+  if(dw!==history.width||dh!==history.height)valid=false;
+  // Keep the previous high resolution image during adaptive raster changes.
+  // The reference image belongs to the old size and must be sampled anew.
+  still=0;
   current.setSize(w,h);history.setSize(dw,dh);next.setSize(dw,dh);
   u.up.value=w!==dw||h!==dh;
   raster.value.set(1/w,1/h);px.value.set(1/dw,1/dh)
@@ -196,14 +206,15 @@ function createStability(film){
   const reset=!valid||weather!==tod||lastMode!==mode||photo!==studioOpen||moved>36||turn<.985||
    Math.abs(camera.fov-lastFov)>4||u.exposure.value!==renderer.toneMappingExposure||!lastOptics.equals(optics.value);
   const stationary=!reset&&vp.equals(previous);
-  const weights=u.up.value&&still>0&&still<samples.length;
+  const count=u.up.value?samples.length:8;
+  const weights=u.up.value&&still>0&&still<count;
   still=stationary?still+1:0;
   if(reset||still===1)phase=0;
-  const locked=still>samples.length;
-  const amount=reset||locked?0:stationary?1/16:u.up.value?.032:desktop?.017:0;
-  const offset=samples[phase++%samples.length];
+  const locked=still>count;
+  const amount=reset||locked?0:stationary?1/16:u.up.value?(desktop?.023:.053):desktop?.017:0;
+  const offset=samples[phase++%count];
   shift.value.set(offset[0]*amount,offset[1]*amount);
-  const keep=reset||locked?0:stationary?still/(still+1):.844;
+  const keep=reset||locked?0:stationary?still/(still+1):u.up.value?.90:.844;
   u.state.value.set(camera.near,camera.far,keep,!stationary&&weights?-1:still);
   u.exposure.value=renderer.toneMappingExposure;
   transform.value.copy(vp).invert().premultiply(previous);
@@ -217,7 +228,7 @@ function createStability(film){
    else{renderer.setRenderTarget(sceneTarget);renderer.render(scene,camera)}
    // At rest reuse the second ping-pong buffer for an unjittered reference.
    // Freeze neither the simulation nor the live render. No extra target.
-   if(!locked||still===samples.length+1)draw(resolve,next);
+   if(!locked||still===count+1)draw(resolve,next);
    screen.uniforms.tex.value=locked?history.texture:next.texture;
    screen.uniforms.locked.value=locked;
    screen.uniforms.reference.value=next.texture;

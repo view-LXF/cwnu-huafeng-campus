@@ -909,13 +909,12 @@ function material(k){
     diffuseColor.rgb*=.82+.18*drip+.16*wear;
     diffuseColor.rgb*=1.-(.12+.19*drip)*(1.-smoothstep(.09,1.25,clearance))*(1.-norm.y);
     vec2 f=panelPos*vec2(3.2,5.8);
-    vec2 seam=abs(fract(f)-.5);
-    float joint=smoothstep(.44,.49,max(seam.x,seam.y))*(1.-smoothstep(.07,.44,fwidth(f.y)));
+    vec2 seam=jointCoverage(f,vec2(.048,.063));
+    float joint=seam.x+seam.y-seam.x*seam.y;
     diffuseColor.rgb*=1.-.21*joint;
     float depth7=length(cameraPosition-wp);
     float boundary7=1.-smoothstep(.04,.45,fwidth(f.x)+fwidth(f.y));
-    vec2 index7=floor(f+.5);
-    float ceramic7=texture2D(pattern,(index7+.5)/512.).r;
+    float ceramic7=tileTone(pattern,f+.5);
     float pleat7=texture2D(pattern,panelPos*vec2(.024,.00037)).r;
     float damp7=1.-smoothstep(.14,2.+2.31*wear,clearance);
     float shadow7=(1.-norm.y)*(1.-smoothstep(110.,290.,depth7));
@@ -967,11 +966,9 @@ function material(k){
   if(['gwalk','sidewalk','footpath'].includes(k)){
     s.fragmentShader=s.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
      vec2 flagstone=wp.xz*vec2(1.23,1.91);
-     vec2 margin=abs(fract(flagstone)-.5);
-     vec2 footprint=max(fwidth(flagstone),vec2(.0005));
-     vec2 grout=1.-smoothstep(vec2(.005),vec2(.005)+footprint,margin);
-     float seam=max(grout.x,grout.y)*(1.-smoothstep(.03,.21,max(footprint.x,footprint.y)));
-     float value=texture2D(pattern,(floor(flagstone)+.5)/512.).r;
+     vec2 grout=jointCoverage(flagstone+.5,vec2(.012));
+     float seam=grout.x+grout.y-grout.x*grout.y;
+     float value=tileTone(pattern,flagstone);
      diffuseColor.rgb*=(.95+.08*value)*(1.-.033*seam);
      if(wp.x>479.&&wp.x<550.&&wp.z>134.&&wp.z<219.&&wp.y<10.32){
        vec2 local11=mat2(.677,.736,-.736,.677)*(wp.xz-vec2(511.,194.));

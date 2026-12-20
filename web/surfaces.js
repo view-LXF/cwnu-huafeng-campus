@@ -51,12 +51,34 @@ function makeLampField(){
  }
  lampField=new T.CanvasTexture(c);lampField.flipY=false;
 }
+// Integral of periodic strips over the screen footprint, in tile units.
+// A 1 cm joint should not turn into a fully dark pixel at grazing angles.
+const masonryFilter=`
+ vec2 stripArea(vec2 t,vec2 width){
+  return floor(t)*width+min(fract(t),width);
+ }
+ vec2 jointCoverage(vec2 cell,vec2 width){
+  vec2 span=max(fwidth(cell),vec2(.001));
+  vec2 origin=fract(cell)+.5*width;
+  vec2 mask=(stripArea(origin+.5*span,width)-stripArea(origin-.5*span,width))/span;
+  return mix(clamp(mask,0.,1.),width,smoothstep(vec2(.69),vec2(1.3),span));
+ }
+ // Interpolate adjacent tile colours only across the edge crossing a pixel.
+ // Mip selection uses continuous coordinates rather than a stepped floor().
+ float tileTone(sampler2D tex,vec2 cell){
+  vec2 span=clamp(fwidth(cell),.001,1.);
+  vec2 d=fract(cell)-.5;
+  vec2 centre=floor(cell)+.5+sign(d)*max(vec2(0.),(abs(d)-.5)/span+.5);
+  return textureGrad(tex,centre/512.,dFdx(cell)/512.,dFdy(cell)/512.).r;
+ }
+`;
 function surfacePass(s,k,surface,land,glass){
  const road=surface==='road',stones=['footpath','gwalk','sidewalk'].includes(k);
  const paint=['safetyline','stripe','gstripe','chalk'].includes(k);
  const paving=road||stones||paint||['stone','tread','pave','curb','edging','s12Lane','ly12Pave','kPave12','fhdeck'].includes(k);
  const stone=['stone','tread','pave','curb','edging','stonebase','ash','riser','fhdeck','t13Tile','t13Stone','kStep12','kBase12','ly12Pave','kPave12','sc9Stone','s11paving','s12Stair'].includes(k);
  const boulder=['tread','ash','stonebase','m8Rock','m8DarkRock'].includes(k);
+ if(stone||stones||surface==='wall')s.fragmentShader=masonryFilter+s.fragmentShader;
  const facade=surface==='wall',pane=glass&&k!=='lake'&&k!=='solar';
  const hedge=['hedge5','hedge6','hedge','mlLeaf','mlLeaf2','mlLeaf3'].includes(k);
  if(!(paving||land||facade||pane||hedge||stone||boulder||k==='lake'))return;
@@ -294,9 +316,8 @@ function stoneFinish(s,k,inject,stone,boulder){
     // The avenue has physical curbs at 4 m intervals and 1 m slab courses.
     vec2 cell=axial?(slabUV+vec2(0.,.5)):slabUV*vec2(1.25,1.67);
     vec2 edge=fract(cell+.5)-.5;
-    vec2 px=max(fwidth(cell),vec2(.0001));
-    vec2 score=(1.-smoothstep(vec2(.002),.006+px,abs(edge)))*(1.-smoothstep(.012,.21,px));
-    float ash=texture2D(pattern,(floor(cell)+.5)/512.).r;
+    vec2 score=jointCoverage(cell,vec2(.011));
+    float ash=tileTone(pattern,cell);
     float activeFace=faceAxis.y>.93?1.:0.;
     diffuseColor.rgb*=1.-activeFace*(.29*max(score.x,score.y)+.131*(ash-.5));
     slabSlope+=sign(edge)*score*activeFace*.095;
@@ -400,14 +421,14 @@ function plasterVariant(k,base){
  m.onBeforeCompile=s=>{
   Object.assign(s.uniforms,{stone:{value:tiles.wall},wear:{value:noise},weather:weatherUniform});
   s.vertexShader='varying vec3 wallPos;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n wallPos=position;');
-  s.fragmentShader='varying vec3 wallPos;uniform sampler2D stone,wear;uniform vec4 weather;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+  s.fragmentShader=masonryFilter+'varying vec3 wallPos;uniform sampler2D stone,wear;uniform vec4 weather;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
    vec3 face=abs(normalize(cross(dFdx(wallPos),dFdy(wallPos))));
    vec2 coord=face.y>.56?wallPos.xz:face.x>face.z?wallPos.zy:wallPos.xy;
    vec3 tile=texture2D(stone,coord*.536).rgb;
    float run=texture2D(wear,coord*vec2(.025,.00053)).r;
    vec2 uv=coord*vec2(3.2,5.8);
-   vec2 cut=abs(fract(uv)-.5);
-   float joint=smoothstep(.448,.496,max(cut.x,cut.y))*(1.-smoothstep(.09,.61,fwidth(uv.y)));
+   vec2 cut=jointCoverage(uv,vec2(.048,.063));
+   float joint=cut.x+cut.y-cut.x*cut.y;
    diffuseColor.rgb*=tile*1.46*(.847+.216*run)*(1.-.23*joint-.158*weather.x);`)
  };
  groundVariants.set(k,m);return m
