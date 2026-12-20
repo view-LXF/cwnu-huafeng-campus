@@ -69,10 +69,13 @@ function createStability(film){
    if(state.w>0.)result=texture2D(prior,coord);
    else{
     vec2 p=q/px-.5,base=floor(p),f=p-base;
-    vec2 b=${desktop?'.5':'.63'}*f*(1.-f);
+    vec2 b=${desktop?'.5':'.644'}*f*(1.-f);
     vec2 a=-b*(1.-f),d=-b*f;
     vec2 mc=1.-a-d;
-    vec2 mid=f*f*(3.-2.*f)+b*(1.-f);
+    // The four corner taps are omitted. Set the first moment of the
+    // five remaining taps to the exact projected texel centre on both
+    // axes, including the negative lobes and the final normalization.
+    vec2 mid=f*(1.-b.x*b.y)+(a-2.*d)*(1.+b.yx);
     vec2 uv=(base+.5+mid/mc)*px;
     vec4 t=texture2D(prior,uv);
     vec3 sum=t.rgb*mc.x*mc.y;
@@ -171,6 +174,7 @@ function createStability(film){
      'disocclusion*(.31+.6*travel)+.21*smoothstep(.16,.53,change)':
      'disocclusion*(.08+.85*travel)+.025*smoothstep(.16,.53,change)'};
     float keep=state.z*(1.-clamp(moving+reject,0.,1.));
+    vec3 filtered=c;
     if(state.w>0.){
      // A stationary camera needs a running mean, including the samples
      // that miss a thin mullion. Still reject objects crossing the view.
@@ -203,16 +207,28 @@ function createStability(film){
      keep*=1.-.65*travel*disocclusion;
      // Keep the closest subpixel samples sharp on a fast pan without
      // magnifying low-confidence taps at a branch or window edge.
-     float centre=mix(.89+.11*confidence,.17+.53*confidence,travel);
-     c=mix(fetchView(coord-shift*raster),c,centre);
+     float centre=mix(.89+.11*confidence,.2+.55*confidence,travel);
+     filtered=fetchView(coord-shift*raster);
+     c=mix(filtered,c,centre);
     }
-    // Reuse the five reconstruction samples to catch the edge of a
-    // departing foreground object even if the central depth missed it.
-    // Fall off with distance to retain the averaging on distant windows.
     if(state.w==0.){
+     // During a slow rotation the sky and a distant leaf can alternate
+     // in a single sample. Only accumulate matching distant colours.
+     float detailed=smoothstep(.405,.46,min(expected,front))*
+      smoothstep(.035,.20,v)*(1.-smoothstep(.6,1.8,v))*
+      (1.-smoothstep(.03,.20,baseline))*smoothstep(.065,.25,range)*
+      (1.-smoothstep(.015,.07,beyond));
+     keep+=detailed*max(0.,.968-keep);
+     // A quick turn also needs the same depth and colour guards.
+     // Do not compensate a translating camera here.
+     float stable=travel*overlap*smoothstep(.405,.48,min(expected,front))*
+      (1.-smoothstep(.03,.30,baseline))*(1.-smoothstep(.045,.115,beyond));
+     keep+=stable*max(0.,.945-keep);
+     // The closest of five samples catches a departing foreground
+     // object even when the central depth missed its silhouette.
      float gone=(1.-smoothstep(.32,.47,front))*smoothstep(.036,.11,expected-front);
      keep*=1.-gone;
-     if(up&&gone>.0)c=mix(c,fetchView(coord-shift*raster),gone);
+     if(up&&gone>.0)c=mix(c,filtered,gone);
     }
     c=mix(c,oldColor,keep);
    }
@@ -248,7 +264,7 @@ function createStability(film){
     // alone and cap correction on black/white edges and thin highlights.
     vec3 detail=c-mean;
     float strength=dot(abs(detail),vec3(.25,.6,.15));
-    float gain=compactMotion?mix(.38,.77,smoothstep(.005,.063,strength)):.24;
+    float gain=compactMotion?mix(.41,.81,smoothstep(.005,.063,strength)):.24;
     c+=clamp(detail*gain,vec3(-limit),vec3(limit));
    }
    c=clamp(c,0.,1.);
@@ -370,8 +386,14 @@ function createStability(film){
   if(reset||still===1)phase=0;
   const locked=still>count;
   const motion=u.up.value?(desktop?.023:.053):(desktop?.017:.042);
-  const amount=reset||locked?0:stationary?1/16:motion;
-  const offset=samples[phase++%count];
+  // Scale jitter smoothly for subpixel pans. A full jump between
+  // opposite sample locations can exceed the camera's own displacement.
+  const rate=h*lens.elements[5]*Math.sqrt(Math.max(0.,1.-turn*turn));
+  const fade=Math.min(1.,rate/1.6);
+  const moving=desktop||moved>1e-7?motion:motion*(.4+.6*fade*fade*(3.-2.*fade));
+  const amount=reset||locked?0:stationary?1/16:moving;
+  // Waiting on the cached frame must not change the next jitter pair.
+  const offset=samples[locked?0:phase++%count];
   shift.value.set(offset[0]*amount,offset[1]*amount);
   const feedback=u.up.value?.90:desktop?.844:.895;
   const keep=reset||locked?0:stationary?still/(still+1):feedback;
