@@ -32,7 +32,18 @@ function lakeReplay({qualityId,baseline,frames}){
    requireState(counts[3]>=6&&counts.slice(1).every((n,i)=>n<counts[i]),'Missing detail layers');
    return counts
   });
-  requireState(tiles.boughs?.image.width>=1024&&tiles.sprigs.premultiplyAlpha,'Missing grouped atlas')
+  requireState(tiles.boughs?.image.width>=1024&&tiles.sprigs.premultiplyAlpha,'Missing grouped atlas');
+  const willow=scene.getObjectByName('Yingxi willow fronds');
+  const limbs=willow?.geometry.attributes.position.count/(18*3);
+  requireState(limbs===D.willow10.length*10&&willow.customDepthMaterial.map===willow.material.map,'Unmatched willow limbs');
+  const bark=scene.children.filter(o=>o.geometry?.attributes.willowAxis);
+  let marked=0;
+  for(const mesh of bark){
+   const v=mesh.geometry.attributes.willowAxis;
+   for(let i=0;i<v.count;i++)marked+=v.getZ(i)
+  }
+  requireState(marked>=D.willow10.length*17,'Missing willow trunks');
+  report.willows={limbs,marked}
  }
  frozen=false;light(1);jump(5);tour(33);resizeView();
  const W=innerWidth,H=innerHeight,canvas=document.createElement('canvas');

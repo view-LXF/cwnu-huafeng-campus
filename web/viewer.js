@@ -1061,10 +1061,12 @@ function material(k){
     ${k==='tnlight'?'outgoingLight=vec3(2.4,2.3,2.1);':''}
     #include <opaque_fragment>`.replace('smoothstep(8.95,7.66,wp.y)','(1.-smoothstep(7.66,8.95,wp.y))'));
  }
+ if(k==='bronze')willowBark(s);
  if(k.startsWith('wi10')&&k!=='wi10wood'){
   s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
     float scatter10=.42+.58*texture2D(pattern,wp.xz*.07+wp.y*.16).r;
-    outgoingLight=outgoingLight*(.62+.41*scatter10)+diffuseColor.rgb*.18*scatter10;
+    // Small reflective facets used to flare as they crossed a pixel.
+    outgoingLight=outgoingLight*(.59+.31*scatter10)+diffuseColor.rgb*.24*scatter10;
     #include <opaque_fragment>`);
  }
  if(['hedge5','hedge6','mlLeaf','mlLeaf2','mlLeaf3'].includes(k)){
@@ -2986,6 +2988,7 @@ async function start(){
  for(let [k,n] of D.chunks){
   const ar=await data.positions(n);
   const surfaceData=k==='sidewalk'?cleanAbutments(ar):fitAvenue(k,ar);
+  if(k==='wi10wood')addWillowFronds(surfaceData);
   addCampusSurface(k,surfaceData,(geom,v)=>geom.setAttribute('normal',campusNormals(v)))
  }
  await data.finish();sourceKeys.clear();

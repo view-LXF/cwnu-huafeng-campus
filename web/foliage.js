@@ -291,3 +291,124 @@ function canopyPaint(kind){
  };
  return m
 }
+
+// Shoreline willows are modelled separately from the instanced groves.
+// Keep the individually modelled leaves, and bridge their subpixel gaps
+// with curved bundles of long, narrow, pendant leaves on the same limbs.
+function willowTexture(){
+ const canvas=document.createElement('canvas'),r=seeded(5147631);
+ canvas.width=512;canvas.height=1024;
+ const g=canvas.getContext('2d');
+ for(let i=0;i<19;i++){
+  const spread=(i*7%19-9)/9,phase=r()*6.28,fall=690+218*r()-64*Math.abs(spread);
+  const green=79+Math.floor(53*r());
+  let x=256+spread*25,y=12;
+  for(let j=0;j<47;j++){
+   const t=(j+1)/47,u=1-(1-t)**6;
+   const a=256+spread*(25+175*u)+17*Math.sin(phase+t*6)*u,b=12+fall*t;
+   g.strokeStyle='#535828';g.lineWidth=3.2-2.2*t;
+   g.beginPath();g.moveTo(x,y);g.lineTo(a,b);g.stroke();
+   x=a;y=b;
+   const side=(j%2?1:-1),d=40+r()*49,dx=side*(9+29*r()),w=5+6*r();
+   const l=green+Math.floor(47*r());
+   g.fillStyle='rgb('+Math.floor(l*.74)+','+l+','+Math.floor(l*.37)+')';
+   g.beginPath();g.moveTo(x,y);
+   g.quadraticCurveTo(x+.94*dx+w,y+d*.24,x+dx,y+d);
+   g.quadraticCurveTo(x+.94*dx-w,y+d*.24,x,y);g.fill()
+  }
+ }
+ const map=new T.CanvasTexture(canvas);
+ map.premultiplyAlpha=true;map.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+ return map
+}
+function addWillowFronds(wood){
+ const pos=[],norm=[],uv=[],colour=[],index=[],r=seeded(12069);
+ // 22_lake_garden.py emits the two crossed ribbons of each woody segment
+ // as separate six-vertex faces. Find the 65 mm half-width outer limbs,
+ // taking the end midpoint of their X ribbons, once per branch.
+ for(let i=0;i+17<wood.length;i+=18){
+  if(Math.abs(wood[i+15]-wood[i]-.13)>.0011)continue;
+  const x=.5*(wood[i+3]+wood[i+6]),y=wood[i+4],z=wood[i+5];
+  const heading=Math.atan2(z-wood[i+2],x-.5*(wood[i]+wood[i+15]));
+  for(let j=0;j<3;j++){
+   const angle=heading+2.0944*j+(r()-.5)*.76,a=Math.cos(angle),b=Math.sin(angle);
+   const spread=.46+.31*r(),reach=.42+.52*r(),fall=Math.min(y-12.28,1.93+2.12*r());
+   const tint=.82+.33*r(),sway=(r()-.5)*.47,start=pos.length/3;
+   for(let row=0;row<=5;row++){
+    const t=row/5,ease=1-(1-t)**6;
+    for(let k=-1;k<=1;k++){
+     const edge=(.27+.73*ease)*spread*k+sway*t*t;
+     const bend=reach*ease+.12*Math.sin(t*4.1)-.115*ease*k*k;
+     pos.push(x+a*bend-b*edge,y+.105*ease-t**1.34*fall,z+b*bend+a*edge);
+     const n=new V(a-b*k*.47,.72-t*.57,b+a*k*.47).normalize();
+     norm.push(...n.toArray());uv.push(.5+.5*k,1-t);
+     const l=tint*(1.09-.32*t);
+     colour.push(.96*l,l,1.10*l);
+     if(row&&k>-1){
+      const n=start+row*3+k+1;
+      index.push(n-4,n-1,n-3,n-1,n,n-3)
+     }
+    }
+   }
+  }
+ }
+ if(!pos.length)return;
+ const g=new T.BufferGeometry(),map=willowTexture();
+ for(const [key,values,channels] of [['position',pos,3],['normal',norm,3],['uv',uv,2],['color',colour,3]])
+  g.setAttribute(key,new T.Float32BufferAttribute(values,channels));
+ g.setIndex(index);g.computeBoundingSphere();g.boundingSphere.radius+=.09;
+ const m=new T.MeshLambertMaterial({map,vertexColors:true,side:T.DoubleSide,
+  alphaTest:.31,alphaToCoverage:true,blending:T.NoBlending});
+ const depth=new T.MeshDepthMaterial({map,side:T.DoubleSide,depthPacking:T.RGBADepthPacking,alphaTest:.31});
+ const sampled={value:false};
+ function sway(s){
+  Object.assign(s.uniforms,{clock,foliageEye});
+  s.vertexShader='uniform float clock;uniform vec3 foliageEye;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   float wind=(1.-smoothstep(42.,157.,distance(position,foliageEye)))*(1.-uv.y);
+   float wave=sin(clock*1.23+position.x*.29+position.z*.32+position.y*.68);
+   transformed.xz+=vec2(.062,.037)*wave*wind;`)
+ }
+ m.onBeforeRender=r=>{sampled.value=(r.getRenderTarget()?.samples||0)>1};
+ m.onBeforeCompile=s=>{
+  sway(s);receiveCampusShadow(s);s.uniforms.sampled=sampled;
+  s.fragmentShader='uniform bool sampled;\n'+s.fragmentShader
+   .replace('#include <lights_lambert_pars_fragment>',canopyLight)
+   .replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal*=faceDirection;')
+   .replace('#include <map_fragment>',`
+    vec4 leaf=texture2D(map,vMapUv);
+    vec3 rgb=min(leaf.rgb/max(.02,leaf.a),vec3(1.));
+    diffuseColor.rgb*=rgb*rgb*(.73+.27*rgb);
+    diffuseColor.a=sampled?smoothstep(.09,.53,leaf.a):step(alphaTest,leaf.a);`)
+   .replace('#include <alphatest_fragment>','if(diffuseColor.a<.015)discard;')
+ };
+ depth.onBeforeCompile=sway;
+ const o=new T.Mesh(g,m);o.name='Yingxi willow fronds';
+ o.receiveShadow=o.castShadow=true;o.customDepthMaterial=depth;scene.add(o)
+}
+// The original trunks share a bronze material with metal objects. Mark
+// only the existing 19 cm-radius disks at the recorded willow centres.
+function markWillowTrunks(g){
+ const p=g.attributes.position,data=new Float32Array(3*p.count);
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+  if(y<10||y>21)continue;
+  for(const [cx,cz] of D.willow10||[]){
+   const dx=x-cx,dz=z-cz,r2=dx*dx+dz*dz;
+   if(r2<.000002||Math.abs(r2-.19*.19)<.0004){
+    data[3*i]=dx;data[3*i+1]=dz;data[3*i+2]=1;break
+   }
+  }
+ }
+ g.setAttribute('willowAxis',new T.BufferAttribute(data,3))
+}
+function willowBark(s){
+ s.uniforms.willowMap={value:tiles.bark};
+ s.vertexShader='attribute vec3 willowAxis;varying vec3 trunkAxis;\n'+s.vertexShader.replace('#include <begin_vertex>',
+  '#include <begin_vertex>\ntrunkAxis=willowAxis;');
+ s.fragmentShader='uniform sampler2D willowMap;varying vec3 trunkAxis;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+  if(trunkAxis.z>.5){
+   vec2 uv=vec2(atan(trunkAxis.y,trunkAxis.x+.000001)*.15915494+.5,wp.y*.56);
+   vec3 c=texture2D(willowMap,uv).rgb;
+   diffuseColor.rgb=mix(c*c*vec3(.60,.69,.72),vec3(.089,.072,.051),.27);
+  }`)
+}

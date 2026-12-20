@@ -201,6 +201,7 @@ function addCampusSurface(k,values,makeNormals,lean=campusLean){
    // Coplanar neighbouring windows can share a position but not local UVs.
    if(roomGlass.has(k))panelCoordinates(geom);
    else shareSurfaceVertices(geom);
+   if(k==='bronze')markWillowTrunks(geom);
    scene.add(o)
   }
  }
