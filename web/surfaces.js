@@ -76,7 +76,14 @@ const masonryFilter=`
   vec2 span=clamp(fwidth(cell),.001,1.);
   vec2 d=fract(cell)-.5;
   vec2 centre=floor(cell)+.5+sign(d)*max(vec2(0.),(abs(d)-.5)/span+.5);
-  return textureGrad(tex,centre/512.,dFdx(cell)/512.,dFdy(cell)/512.).r;
+  #if __VERSION__ >= 300
+   return textureGrad(tex,centre/512.,dFdx(cell)/512.,dFdy(cell)/512.).r;
+  #else
+   // WebGL 1 has no core textureGrad. Keep UVs continuous when the
+   // projected tile is smaller than a pixel so implicit mip levels settle.
+   float farTile=smoothstep(.4,1.,max(span.x,span.y));
+   return texture2D(tex,mix(centre,cell,farTile)/512.).r;
+  #endif
  }
 `;
 function surfacePass(s,k,surface,land,glass){

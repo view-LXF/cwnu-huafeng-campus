@@ -33,6 +33,9 @@ async function check(browser,backend){
    frozen=true;
    return [1,0,2,1].map((level,i)=>{
     if(i)setQuality(level);
+    frame(0);
+    const gl=renderer.getContext();
+    if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR)throw Error('WebGL draw failed at level '+level);
     return {level,gl2:renderer.capabilities.isWebGL2,stable:!!stability,hdr:!!filmFX,text:$('spec').textContent}
    })
   });
