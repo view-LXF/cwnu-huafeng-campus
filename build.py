@@ -10,7 +10,9 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
-PHOTOS = ("day", "evening", "grass", "road", "roof", "wall", "stone", "roadN", "bark", "barkN", "pavers", "paversN", "rainSky", "sunset")
+PHOTOS = ("day", "evening", "grass", "road", "roof", "wall", "stone", "roadN", "bark", "barkN",
+          "pavers", "paversN", "rainSky", "sunset", "sprigs", "concrete", "concreteN", "outcrop", "outcropN",
+          "bricks", "bricksN")
 MAPS = {"bank": ("L", (384, 512)), "crown": ("L", (1024, 1024)), "water": ("RGBA", (256, 256))}
 
 
@@ -23,6 +25,8 @@ def encoded(data):
 
 
 def photo(name):
+    if name == "sprigs":
+        return "data:image/webp;base64," + encoded(Path("textures/sprigs.webp").read_bytes())
     return "data:image/jpeg;base64," + encoded(Path(f"textures/{name}.jpg").read_bytes())
 
 
@@ -35,13 +39,14 @@ def pixels(name):
 
 def table(name):
     rows = json.loads(text(f"data/{name}.json"))
-    sep = (",", ":") if name == "layout" else None
+    sep = (",", ":") if name in ("layout", "pedestrian") else None
     return json.dumps(rows, ensure_ascii=False, allow_nan=False, separators=sep)
 
 
 def bundle():
     js = text("web/viewer.js")
-    for name in ("atmosphere","film","surfaces","landscape","interface","navigation","chassis","studio","gamepad","visibility","pacing"):
+    for name in ("atmosphere","film","surfaces","glazing","landscape","foliage","coachwork","streetcraft","grounds",
+                 "pedestrians","parking","cycles","kiosks","interface","navigation","chassis","studio","gamepad","visibility","pacing"):
         src = Path("web",name+".js")
         marker = f"/* import {name} */"
         if js.count(marker) != 1:

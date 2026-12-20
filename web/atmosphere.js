@@ -1,6 +1,43 @@
 // The captured hemispheres use sqrt(L / (1 + L)). Each azimuth points to
 // the brightest sample, so reflections and directional shadows agree.
 const weatherUniform={value:new T.Vector4()},atmosphereClock={value:0};
+// The local map follows the player. A zero-radiance light supplies a second
+// depth map over both campuses, refreshed only when the sun changes.
+let campusSun;
+function setupCampusSun(){
+ campusSun=new T.DirectionalLight(0xffffff,0);
+ campusSun.castShadow=true;
+ campusSun.target.position.set(205,20,-300);
+ const s=campusSun.shadow;
+ s.autoUpdate=false;s.normalBias=.32;s.bias=-.000082;
+ const span=925;
+ Object.assign(s.camera,{left:-span,right:span,top:span,bottom:-span,near:1,far:3200});
+ s.camera.updateProjectionMatrix();
+ scene.add(campusSun,campusSun.target)
+}
+function setCampusShadowSize(){
+ const s=campusSun.shadow;
+ campusSun.visible=quality>0;
+ const edge=Math.min(renderer.capabilities.maxTextureSize,quality===2?4096:3072);
+ if(!campusSun.visible||s.mapSize.x!==edge){
+  s.map?.dispose();s.map=null;s.mapSize.set(edge,edge)
+ }
+ s.needsUpdate=true
+}
+function receiveCampusShadow(s){
+ s.fragmentShader=s.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+  #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS == 2
+   vec2 localUV=abs(vDirectionalShadowCoord[0].xy-.5);
+   float farWeight=smoothstep(.435,.498,max(localUV.x,localUV.y));
+   if(farWeight>0.){
+    DirectionalLightShadow ds=directionalLightShadows[1];
+    float visibility=getShadow(directionalShadowMap[1],ds.shadowMapSize,ds.shadowBias,ds.shadowRadius,vDirectionalShadowCoord[1]);
+    float attenuation=mix(1.,visibility,.87*farWeight);
+    reflectedLight.directDiffuse*=attenuation;
+    reflectedLight.directSpecular*=attenuation;
+   }
+  #endif`)
+}
 const moods=[
  ['夕照',0x5e8ac3,0xffd0a4,0xffbd73,5.55,1.47,[-.88,.1016,.475],.00119,'sunset',.638916,[1.05,.895,.81],1.09],
  ['晴昼',0x417cbb,0xbdd6e7,0xfff0d6,3.78,1.56,[.672,1.107,.740],.00114,'day',.59497,[1.38,1.48,1.61],.955],
@@ -22,12 +59,14 @@ function light(i){
  hemi.groundColor.setHex([0x957055,0xb09d82,0x5c5871,0x878473,0x948570][tod]);
  hemi.intensity=e;hemi.color.setHex([0xffebdd,0xd2e7ff,0x97b5ff,0xd8e5f6,0xffebdf][tod]);
  sun.color.setHex(c);sun.intensity=b;
+ campusSun.position.copy(campusSun.target.position).addScaledVector(day10.value,1500);
+ campusSun.shadow.needsUpdate=true;
  renderer.toneMappingExposure=exposure;
  if(mat.yxLamp8)mat.yxLamp8.emissiveIntensity=night?3.8:tod===1?.12:1.28;
  for(let k of ['glass','dark','skyglass','glow','sun','distant']){
   if(!mat[k])continue;
   mat[k].emissive.set(night?0xffb465:D.palette[k]);
-  mat[k].emissiveIntensity=night?({glow:5.2,glass:.032,sun:1.45,skyglass:.029,distant:.055,dark:.016}[k]):k==='glow'?(tod===1?.32:1.4):.078
+  mat[k].emissiveIntensity=night?({glow:5.2,glass:.032,sun:1.45,skyglass:.029,distant:.055,dark:.016}[k]):k==='glow'?(tod===1?.018:1.4):.078
  }
  if(typeof updateWeather==='function')updateWeather();
  if(typeof syncHUD==='function')syncHUD();

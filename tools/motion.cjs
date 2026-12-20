@@ -4,7 +4,7 @@ const {openViewer}=require('./browser.cjs'),path=require('path'),{pathToFileURL}
 const [file='build/index.html',tag='motion',preset='default',cases='lake,pan,fly,walk,day,wet,ring,museum,rain',span='300',dim='2560x1600',scale=1]=process.argv.slice(2);
 const allowed=new Set(['lake','pan','fly','walk','day','wet','blue','ring','museum','rain','sport','quiet','corner','distant']);
 assert(cases.split(',').every(c=>allowed.has(c)),'Unknown scene');
-assert(['default','0','1','2'].includes(preset),'Expected a quality preset from 0 to 2, or default');
+assert(['default','0','1','2','uhd'].includes(preset),'Expected default, 0, 1, 2 or uhd');
 assert(/^[a-zA-Z0-9_-]+$/.test(tag),'Expected a filename stem');
 assert(Number.isInteger(+span)&&+span>0&&+span<100000,'Expected a positive frame count');
 const [width,height]=dim.split('x').map(Number);
@@ -27,7 +27,10 @@ const round=x=>Math.round(x*100)/100;
   if(!await page.evaluate(()=>window.ready))throw Error(await page.locator('#progress').textContent());
   report.startup=Date.now()-start;report.browser=browser.version();
   report.meta=await page.evaluate(q=>{
-   if(q!=='default'&&quality!==+q)setQuality(+q);
+   if(q==='uhd'){
+    setFixedUHD(true);
+    if(!fixedUHD)throw Error('Live UHD exceeds the renderer limits')
+   }else if(q!=='default'&&quality!==+q)setQuality(+q);
    const gl=renderer.getContext(),ex=gl.getExtension('WEBGL_debug_renderer_info');
    return {gpu:ex?gl.getParameter(ex.UNMASKED_RENDERER_WEBGL):'',quality,w:gl.drawingBufferWidth,h:gl.drawingBufferHeight,dpr:devicePixelRatio,canvas:gl.getContextAttributes()};
   },preset);
