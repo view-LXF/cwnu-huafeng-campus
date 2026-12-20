@@ -59,7 +59,12 @@ function updateHUD(){
  }
  if(showStats){
   const now=performance.now();statCount++;
-  if(now-statStart>750){$('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight+(adapterLabel?' · '+adapterLabel:'');statStart=now;statCount=0}
+  if(now-statStart>750){
+   const canvas=renderer.domElement;
+   const output=canvas.width===renderWidth?'':' → '+canvas.width+' × '+canvas.height;
+   $('fps').textContent=Math.round(statCount*1000/(now-statStart))+' FPS · '+renderWidth+' × '+renderHeight+output+(adapterLabel?' · '+adapterLabel:'');
+   statStart=now;statCount=0
+  }
  }
  soundFrame()
 }

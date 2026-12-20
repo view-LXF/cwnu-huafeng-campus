@@ -11,6 +11,7 @@ function setQuality(n){
  document.body.classList.toggle('economy',low);
  setGroundQuality(low);lastStand7.x=1e6;
  setCampusShadowSize();
+ if(stability){stability.dispose();stability=null}
  if(filmFX){filmFX.dispose();filmFX=null}
  const view=renderer.getContext(),max=renderer.capabilities.maxTextureSize;
  const size=Math.min(max,high?4096:low?1536:3072);
@@ -23,6 +24,7 @@ function setQuality(n){
  surfaceBuffer.setSize(high?1728:low?640:1152,high?972:low?360:648);
  gymRT7.setSize(high?1024:low?448:768,high?576:low?252:432);
  if(!low&&renderer.capabilities.isWebGL2&&view.getExtension('EXT_color_buffer_float'))filmFX=createFilm(high);
+ if(renderer.capabilities.isWebGL2)stability=createStability(filmFX);
  resizeView();
  if(typeof syncHUD==='function')syncHUD()
 }
@@ -82,7 +84,7 @@ function createFilm(high){
  flat in float sunVisibility;
  flat in float focusDepth;
  uniform vec2 px;uniform vec4 lens,weather;uniform float exposure;uniform vec3 sunUV;
- uniform vec3 optics;uniform bool fullFilm;uniform float tap,tapWeight;
+ uniform vec3 optics;uniform bool fullFilm,forHistory;uniform float tap,tapWeight;
  const vec3 luma=vec3(.2126,.7152,.0722);
  float depthAt(vec2 p){
   float d=textureLod(dep,p,0.).r;
@@ -187,10 +189,12 @@ function createFilm(high){
   c=mix(vec3(y),c,.953-.072*weather.z)+low;
   c=mix(c,vec3(y),smoothstep(.65,1.,y)*.31);
   c=(c-.18)*1.017+.18;
+  if(forHistory){gl_FragColor=vec4(sqrt(clamp(c,0.,1.)),1.);return;}
   gl_FragColor=vec4(clamp(c,0.,1.)*tapWeight,1.);
   #include <colorspace_fragment>
   gl_FragColor.rgb+=(seed-.5)*.0035*tapWeight;
  }`,combineVert);
+ combine.uniforms.forHistory={value:false};
  const present=shader({still:{value:null}},`
   uniform sampler2D still;
   void main(){
@@ -208,7 +212,7 @@ function createFilm(high){
   blurTo(rt,near,1.35);blurTo(near,far,1.62);blurTo(far,wide,1.84);
   const u=combine.uniforms,t=Math.tan(camera.fov*Math.PI/360);
   u.fullFilm.value=studioOpen||shotInProgress;
-  u.tap.value=i;u.tapWeight.value=target?1/offsets.length:1;
+  u.tap.value=i;u.tapWeight.value=target&&!u.forHistory.value?1/offsets.length:1;
   u.lens.value.set(camera.near,camera.far,t*camera.aspect,t);u.exposure.value=renderer.toneMappingExposure;
   viewSun.copy(day10.value).multiplyScalar(3900).add(camera.position).project(camera);
   u.sunUV.value.set(.5+.5*viewSun.x,.5+.5*viewSun.y,(tod!==2&&tod!==3&&viewSun.z<1&&Math.abs(viewSun.x)<1&&Math.abs(viewSun.y)<1)?1:0);
@@ -222,8 +226,9 @@ function createFilm(high){
    rt.setSize(w,h);near.setSize(Math.ceil(w/3),Math.ceil(h/3));far.setSize(Math.ceil(w/8),Math.ceil(h/8));wide.setSize(Math.ceil(w/16),Math.ceil(h/16));
    combine.uniforms.px.value.set(1/w,1/h);
   },
-  draw(){
-   if(!shotInProgress||!canSample){sample(null,0);return}
+  draw(output=null){
+   combine.uniforms.forHistory.value=!!output;
+   if(!shotInProgress||!canSample){sample(output,0);return}
    // Subpixel offsets change only the projection. Animation, light caches,
    // steering and mirror probes stay at the same instant for the whole PNG.
    const still=buf(),p=camera.projectionMatrix,e=p.elements;

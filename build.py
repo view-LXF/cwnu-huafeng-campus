@@ -45,7 +45,7 @@ def table(name):
 
 def bundle():
     js = text("web/viewer.js")
-    for name in ("atmosphere","film","surfaces","glazing","landscape","foliage","coachwork","streetcraft","grounds",
+    for name in ("atmosphere","film","stability","surfaces","glazing","landscape","foliage","coachwork","streetcraft","grounds",
                  "pedestrians","parking","cycles","kiosks","interface","navigation","chassis","studio","gamepad","visibility","pacing"):
         src = Path("web",name+".js")
         marker = f"/* import {name} */"

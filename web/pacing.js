@@ -78,13 +78,17 @@ let fullWidth=0,fullHeight=0,sizedFX=null,resizeAt=0,paceMode,paceShot,paceMood,
 function setFrameSize(w,h,ratio=1){
  const width=Math.max(1,Math.floor(w*ratio)),height=Math.max(1,Math.floor(h*ratio));
  const changed=width!==renderWidth||height!==renderHeight;
- if(changed){
-  // Three's setPixelRatio calls setSize internally. Change the buffer only once.
-  if(w*ratio<1||h*ratio<1)renderer.setDrawingBufferSize(width,height,1);
-  else renderer.setDrawingBufferSize(w,h,ratio);
-  renderWidth=renderer.domElement.width;renderHeight=renderer.domElement.height
+ // Keep history on the display grid when the frame controller reduces the
+ // geometric pass. PNGs, scripted frames and UHD always use their own size.
+ const reconstruct=stability&&!shotInProgress&&!frozen&&autoResolution&&!fixedUHD;
+ const dw=reconstruct?Math.max(width,Math.min(fullWidth,Math.round(w*devicePixelRatio))):width;
+ const dh=reconstruct?Math.max(height,Math.min(fullHeight,Math.round(h*devicePixelRatio))):height;
+ if(dw!==renderer.domElement.width||dh!==renderer.domElement.height){
+  renderer.setDrawingBufferSize(dw,dh,1)
  }
+ renderWidth=width;renderHeight=height;
  if(changed||filmFX!==sizedFX){filmFX?.resize(renderWidth,renderHeight);sizedFX=filmFX}
+ if(!shotInProgress)stability?.resize(width,height,dw,dh)
 }
 function resizeView(){
  resizeAt=0;
@@ -98,8 +102,8 @@ function resizeView(){
  }
  // Work in physical pixels. A 16:10 panel can run at native 2560 × 1600
  // on Balanced. Fine permits 4K or spatial supersampling on smaller panels.
- const budget=[1440000,4096000,8294400][quality];
- const ratio=Math.min([1,1.5,2][quality],devicePixelRatio*(quality===2?1.34:1),
+ const budget=[2304000,4096000,8294400][quality];
+ const ratio=Math.min([1.5,1.5,2][quality],devicePixelRatio*(quality===2?1.34:1),
   Math.sqrt(budget/(w*h)),frameLimit/Math.max(w,h));
  fullWidth=Math.max(1,Math.floor(w*ratio));fullHeight=Math.max(1,Math.floor(h*ratio));
  // Keep thin railings and glazing readable when sustained load triggers scaling.
