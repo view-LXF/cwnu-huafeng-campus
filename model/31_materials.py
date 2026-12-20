@@ -100,5 +100,8 @@ def pack():
 
 
 buf = gzip.compress(b"".join(pack()), compresslevel=5, mtime=0)
+# Keep the original Windows gzip OS tag across Python releases. Python 3.13
+# emits 255 even on Windows. The DEFLATE stream and checksum are unchanged.
+buf = buf[:9] + b"\x0a" + buf[10:]
 print(data["counts"], sum(x[1] for x in data["chunks"]) // 3, len(buf))
 meta = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=float)

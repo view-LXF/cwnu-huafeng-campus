@@ -15,6 +15,7 @@ def main():
             args=["--enable-gpu", "--ignore-gpu-blocklist"],
         )
         page = browser.new_page(viewport={"width": 1280, "height": 720})
+        page.context.set_offline(True)
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.on(
             "request",
@@ -30,12 +31,16 @@ def main():
                 if(feature.street6!==n||!pos.toArray().every(Number.isFinite)||blocked(...feature[3]))invalid.push(n+1)
             }
             const views=shots.filter(s=>blocked(...s[3])||blocked(...s[4])).map(s=>s[0]);
-            jump(0);frame(0);
-            return {roads:D.roads.length,views:shots.length,invalid,blockedViews:views,triangles:renderer.info.render.triangles}
+            // Count the world and all effect passes, including the final fullscreen triangle.
+            jump(0);renderer.info.autoReset=false;renderer.info.reset();frame(0);
+            const triangles=renderer.info.render.triangles;
+            renderer.info.autoReset=true;
+            return {roads:D.roads.length,views:shots.length,invalid,blockedViews:views,triangles,glError:renderer.getContext().getError()}
         }""")
         print(results, flush=True)
         assert results["roads"] > 0 and not results["invalid"]
-        assert results["views"] >= 117 and results["triangles"] > 0
+        assert results["views"] >= 117 and not results["blockedViews"]
+        assert results["triangles"] > 1000 and results["glError"] == 0
         for n in (0, 5, 98, 101, 106, 116):
             page.evaluate("i=>{jump(i);frame(0)}", n)
             page.screenshot(path=f"build/view-{n}.jpg", quality=91)

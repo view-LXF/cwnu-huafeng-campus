@@ -15,3 +15,5 @@ __pycache__/
 *.wmv
 *.zip
 *.har
+/node_modules/
+/tests/

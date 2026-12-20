@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("views", type=int, nargs="*", help="Camera indices, for example 7 106")
 parser.add_argument(
-    "--light", choices=(0, 1, 2), default=1, type=int, help="0 sunset, 1 day, 2 twilight"
+    "--light", choices=(0, 1, 2, 3, 4), default=1, type=int, help="0 sunset, 1 day, 2 twilight, 3 rain, 4 after rain"
 )
 parser.add_argument("--gallery", action="store_true", help="Use the XIII stills list instead")
 parser.add_argument("--channel", default="chrome", help="Chrome or msedge")
@@ -29,20 +29,30 @@ with sync_playwright() as pw:
         channel=args.channel, args=["--enable-gpu", "--ignore-gpu-blocklist"]
     )
     page = browser.new_page(viewport={"width": 1280, "height": 720})
+    page.context.set_offline(True)
     page.goto(args.model.resolve().as_uri(), timeout=120000)
     page.wait_for_function("window.ready", timeout=120000)
     page.evaluate("""()=>{
         frozen=true;
         Object.defineProperty(performance,'now',{value:()=>4100});
         $('ui').classList.add('gone');
+        if(typeof setQuality==='function'&&quality!==2)setQuality(2);
         renderer.setPixelRatio(1);
         renderer.setSize(2560,1440,false);
+        // Newer viewers render the world to an intermediate HDR target first.
+        if(typeof renderWidth!=='undefined'){
+            renderWidth=2560; renderHeight=1440;
+            filmFX?.resize(renderWidth,renderHeight);
+            shotInProgress=true;
+        }
     }""")
     for n, light in pairs:
         url = page.evaluate(
             """([n,t])=>{
             if(!shots[n])throw Error('Unknown camera '+n);
+            if(!moods[t])throw Error('Unsupported lighting '+t);
             jump(n);light(t);frame(.01);render();
+            if(renderer.getContext().getError()!==0)throw Error('WebGL error at view '+n);
             return renderer.domElement.toDataURL('image/jpeg',.96);
         }""",
             [n, light],

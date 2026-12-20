@@ -14,7 +14,7 @@
 | 命令 | 作用 |
 | --- | --- |
 | `python build.py` | 生成几何、元数据、网页资源和可离线使用的单文件漫游 |
-| `python build.py --web-only` | 复用已有的 build/scene.json 和 build/scene.gz，只更新网页、贴图及交互数据 |
+| `python build.py --web-only` | 复用 build/scene.json 和 build/scene.gz，只更新网页、贴图及交互数据。首次打包可从 reference/ 自动复制原始场景 |
 | `python build.py --refresh-masks` | 重算湖岸和树冠遮罩，检查 textures/bank.png 和 textures/crown.png 的变化 |
 | `python tools/roads.py` | 检查中心线、路宽、坡度与碰撞区关系，输出 build/build-width.csv |
 | `python tools/layout.py` | 依据道路和碰撞区生成新的车辆、自行车和行人布局候选，输出 build/layout.json。确认满意后再替换 data/layout.json 并重新打包 |
@@ -34,6 +34,8 @@ python tools/render.py 7 106 --out build/after
 ```
 
 浏览器检查会验证道路定位、统计机位与阻挡状态、捕获页面错误，并保存六个机位的截图。静帧工具按固定时刻输出 2560 × 1440 图片。可使用 `--light 0`、`--light 1`、`--light 2` 分别选择夕照、晴昼和蓝调，或用 `--gallery` 渲染第十三版的 112 组机位与光照组合。
+
+新版还支持 `--light 3` 微雨和 `--light 4` 雨后。手柄、摄影、导航、相机连续性和帧间隔的复测方法见[渲染与测试说明](docs/漫游性能.md)。本分支完整验证请运行 `python tools/check.py`。根目录的网页仍保留第十三版，因此 `--release` 不适用于改版后的网页。
 
 ## 提交修改
 
